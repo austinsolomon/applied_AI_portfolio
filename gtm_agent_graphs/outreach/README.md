@@ -1,8 +1,11 @@
 # Graph 2: Outreach (LangGraph)
 
-Placeholder. This graph will be built in LangGraph.
+Not built yet. The agreed design is in [DESIGN.md](DESIGN.md).
 
-Second use case: **"Create outreach for the 20 leads."** The graph drafts one email per lead in
-the assigned rep's style, posts each draft to Slack for the rep to send, edit, or cancel, and
-learns from every edit: the difference between the drafted, edited, and sent versions updates
-that rep's style notes.
+Turns a leadgen table into one email draft per lead (leads with an email only), written in the
+rep's own style and personalized from each lead's homepage. The rep reviews one card at a time in
+the same Slack thread (Approve / Edit / Skip / ← Back). Every decision is recorded, and every edit
+updates the rep's versioned style notes before the next lead is drafted. Nothing is emailed yet.
+
+Measured per job on LangChain's five pillars (volume, usage, quality, time savings, outcomes) plus
+cost, with a weekly scorecard for the admin.
