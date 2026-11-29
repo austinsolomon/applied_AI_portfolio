@@ -1,7 +1,7 @@
 name: GTM agent
 
-# Pull requests that touch the GTM agent: run its tests.
-# Merges to main that touch it: run the tests, then deploy to Cloud Run.
+# Pull requests that touch the GTM agent or its graphs: run the tests.
+# Merges to main that touch them: run the tests, then deploy to Cloud Run.
 #
 # The deploy signs in to Google Cloud with Workload Identity Federation: GitHub issues a
 # short-lived login token for this run, and Google exchanges it for the gtm-agent-deployer
@@ -13,11 +13,13 @@ on:
   pull_request:
     paths:
       - "gtm_agent/**"
+      - "gtm_agent_graphs/**"
       - ".github/workflows/gtm-agent.yml"
   push:
     branches: [main]
     paths:
       - "gtm_agent/**"
+      - "gtm_agent_graphs/**"
       - ".github/workflows/gtm-agent.yml"
   workflow_dispatch:
 
@@ -45,8 +47,8 @@ jobs:
           uv venv --python 3.12 .venv
           uv pip install --python .venv -r gtm_agent/requirements-dev.txt
 
-      - name: Tests (gtm_agent/tests)
-        run: .venv/bin/python -m pytest -q gtm_agent/tests
+      - name: Tests (agent and graphs)
+        run: .venv/bin/python -m pytest -q gtm_agent/tests gtm_agent_graphs/leadgen/tests
 
   deploy:
     name: deploy to Cloud Run
