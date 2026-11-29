@@ -119,7 +119,7 @@ It replies "I'm on it...running" in the thread, then the answer.
 ## Security notes
 
 - The URL is public so Slack can reach it. Every Slack request is checked against the signing
-  secret, and the web UI routes are switched off (`DISABLE_WEB_UI=1`).
+  secret, and the only other route is `/health`.
 - Bash runs only safe-list commands (read-only: `ls`, `cat`, `git log`, …). Everything else is
   blocked, because nobody in Slack can approve it.
 - The agent works on a throwaway copy of the image's code (`SANDBOX=temp-copy`).
