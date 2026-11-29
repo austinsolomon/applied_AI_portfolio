@@ -45,3 +45,10 @@ def test_rows_are_capped_at_slacks_limit():
     table = next(b for b in blocks if b["type"] == "table")
     assert len(table["rows"]) == 100  # header + 99
     assert "showing the first 99 of 150 leads" in blocks[-1]["elements"][0]["text"]
+
+
+def test_summary_names_the_rep_when_not_admin():
+    text, blocks = format_leads("dentists", "Denver, CO", LEADS[:1], [("apify", 0.04)], [], persona="repB")
+    assert text.splitlines()[0] == '1 leads for "dentists" in Denver, CO · 1 apify · $0.04 · for repB'
+    admin_text, _ = format_leads("dentists", "Denver, CO", LEADS[:1], [("apify", 0.04)], [])
+    assert "for admin" not in admin_text

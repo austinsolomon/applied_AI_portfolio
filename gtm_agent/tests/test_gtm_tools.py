@@ -24,7 +24,7 @@ def test_leadgen_starts_the_graph_in_the_background_and_returns_at_once(monkeypa
     assert text == ('Started a leadgen run: apify, exa for "dentists" in Boulder, CO, 10 per source. '
                     "The results will be posted in this thread (usually 1-2 minutes).")
     assert started == [{"keyword": "dentists", "location": "Boulder, CO", "sources": ["apify", "exa"], "count": 10,
-                        "channel": "C1", "thread_ts": "111.1"}]
+                        "channel": "C1", "thread_ts": "111.1", "persona": "admin"}]
 
 
 def test_leadgen_passes_sources_and_count(monkeypatch):
@@ -86,3 +86,26 @@ def test_missing_exa_key_is_a_clear_error(monkeypatch):
         assert str(error) == "EXA_API_KEY is not set, so Exa can't be called."
     else:
         raise AssertionError("expected ExaRunError")
+
+
+def test_leadgen_records_who_the_run_is_for(monkeypatch):
+    from request_context import persona
+
+    started = []
+
+    async def fake_run_leadgen(state, apify_client, post, exa_post):
+        started.append(state)
+
+    monkeypatch.setattr(gtm_tools, "run_leadgen", fake_run_leadgen)
+    tool = create_leadgen_tool(apify_client=lambda: object(), post=lambda *a: None)
+
+    async def scenario():
+        slack_thread.set(("C1", "111.1"))
+        persona.set("repA")
+        result = await tool.handler({"keyword": "dentists", "location": "Denver, CO"})
+        await asyncio.sleep(0)
+        return result["content"][0]["text"]
+
+    text = asyncio.run(scenario())
+    assert started[0]["persona"] == "repA"
+    assert text.startswith('Started a leadgen run for repA: apify, exa for "dentists" in Denver, CO')

@@ -50,6 +50,7 @@ class LeadgenState(TypedDict, total=False):
     # Where to post the results.
     channel: str
     thread_ts: str
+    persona: str  # the rep this run is for: admin, repA or repB
     # Filled in as the graph runs. `operator.add` means each node's list is appended, so every
     # source can add its leads, costs and errors.
     apify_config: ApifyRunConfig | None
@@ -133,7 +134,8 @@ def dedupe(state: LeadgenState) -> dict:
 async def deliver(state: LeadgenState, config: RunnableConfig) -> dict:
     """Post the leads as a table (or what went wrong) in the Slack thread the request came from."""
     text, blocks = format_leads(state.get("keyword", ""), state.get("location", ""), state.get("unique_leads", []),
-                                state.get("costs", []), state.get("errors", []), state.get("merged", 0))
+                                state.get("costs", []), state.get("errors", []), state.get("merged", 0),
+                                state.get("persona", "admin"))
     await config["configurable"]["post"](state["channel"], state["thread_ts"], text, blocks=blocks)
     return {}
 

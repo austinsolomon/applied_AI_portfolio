@@ -1,11 +1,15 @@
-"""Which Slack thread the current agent run is answering.
+"""Per-run context: which Slack thread the run answers, and which rep it acts for.
 
-slack_events.handle_message sets it before running the agent; the leadgen tool reads it so the
-graph knows where to post its results. A context variable is per run, so two Slack messages
-handled at the same time never see each other's thread.
+slack_events.handle_message sets both before running the agent; the leadgen tool reads them so
+the graph knows where to post and whose work it is. Context variables are per run, so two Slack
+messages handled at the same time never see each other's values.
 """
 
 from contextvars import ContextVar
 
 # (channel, thread_ts), or None outside a Slack run.
 slack_thread: ContextVar[tuple[str, str] | None] = ContextVar("slack_thread", default=None)
+
+# The rep this run acts for: "admin" (default), "repA" or "repB". Set from the first word of the
+# admin's message ("@gtm-agent repA find dentists…"); see slack_events.split_persona.
+persona: ContextVar[str] = ContextVar("persona", default="admin")

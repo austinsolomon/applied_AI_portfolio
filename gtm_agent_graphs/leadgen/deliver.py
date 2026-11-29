@@ -28,11 +28,14 @@ MAX_CHARS = 3_500
 HEADERS = ["#", "Business", "Website", "Email", "Phone", "Address", "Source"]
 
 
-def summary_line(keyword: str, location: str, leads: list[Lead], costs: list[tuple[str, float]], merged: int = 0) -> str:
+def summary_line(keyword: str, location: str, leads: list[Lead], costs: list[tuple[str, float]], merged: int = 0,
+                 persona: str = "admin") -> str:
     total = sum(cost for _, cost in costs)
     by_source = " · ".join(f"{sum(1 for l in leads if l.source == s)} {s}" for s in dict.fromkeys(l.source for l in leads))
     dupes = f" · {merged} duplicate{'s' if merged != 1 else ''} merged" if merged else ""
-    return f'{len(leads)} leads for "{keyword}" in {location}' + (f" · {by_source}" if leads else "") + dupes + f" · ${total:.2f}"
+    for_whom = "" if persona == "admin" else f" · for {persona}"
+    return (f'{len(leads)} leads for "{keyword}" in {location}' + (f" · {by_source}" if leads else "") + dupes
+            + f" · ${total:.2f}" + for_whom)
 
 
 def domain(url: str) -> str:
@@ -64,9 +67,9 @@ def leads_table(leads: list[Lead]) -> dict:
 
 
 def format_leads(keyword: str, location: str, leads: list[Lead], costs: list[tuple[str, float]],
-                 errors: list[str], merged: int = 0) -> tuple[str, list[dict]]:
+                 errors: list[str], merged: int = 0, persona: str = "admin") -> tuple[str, list[dict]]:
     """The message as (text, blocks): a summary, the leads table, and any problems."""
-    summary = summary_line(keyword, location, leads, costs, merged)
+    summary = summary_line(keyword, location, leads, costs, merged, persona)
     blocks: list[dict] = [{"type": "section", "text": {"type": "mrkdwn", "text": f"*{summary}*"}}]
     if leads:
         blocks.append(leads_table(leads))
