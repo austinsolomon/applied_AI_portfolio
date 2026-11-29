@@ -15,6 +15,10 @@ import os
 
 from fastapi import FastAPI
 
+# Build the agent now, at startup. agent.py creates its sandbox with asyncio.run(), which only
+# works before the server's event loop starts; imported later (inside a Slack request) it fails
+# with "asyncio.run() cannot be called from a running event loop".
+import agent  # noqa: F401
 from slack_events import router as slack_router
 
 # Cloud Run sets PORT (8080) and needs the server on all interfaces (HOST=0.0.0.0, set in the
