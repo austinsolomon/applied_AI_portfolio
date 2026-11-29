@@ -9,3 +9,5 @@ deploy/
 future_work/
 one_time_setup/
 requirements-dev.txt
+gtm_agent_graphs/**/tests/
+gtm_agent_graphs/**/__pycache__/

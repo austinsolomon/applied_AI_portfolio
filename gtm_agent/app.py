@@ -1,0 +1,39 @@
+"""The GTM agent's only entry point: a web server that receives Slack messages.
+
+Routes:
+  POST /slack/events   Slack's Events API (slack_events.py): check, run the agent, reply in the thread
+  GET  /health         ok if the server is up; GitHub Actions checks it after each deploy
+
+There is no web UI and no command line: Slack is the only way in. The URL is public so Slack can
+reach it, and the Slack route rejects any request without Slack's signature.
+
+Run (Cloud Run does this from the Dockerfile): python app.py
+Needs: ANTHROPIC_API_KEY, SLACK_SIGNING_SECRET, SLACK_BOT_TOKEN (and APIFY_API_KEY for its tool).
+"""
+
+import os
+
+from fastapi import FastAPI
+
+from slack_events import router as slack_router
+
+# Cloud Run sets PORT (8080) and needs the server on all interfaces (HOST=0.0.0.0, set in the
+# Dockerfile). The defaults keep a local run private to your machine.
+PORT = int(os.environ.get("PORT", "8080"))
+HOST = os.environ.get("HOST", "127.0.0.1")
+
+# docs_url/redoc_url/openapi_url=None: no automatic API pages, so Slack and /health are the only routes.
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(slack_router)
+
+
+@app.get("/health")
+async def health():
+    """Liveness check: returns ok if the server is up."""
+    return {"ok": True}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host=HOST, port=PORT)

@@ -56,8 +56,9 @@ PROJECT_ID=applied-ai-portfolio gtm_agent/one_time_setup/gcp/gcp_project_setup.s
 ```
 
 It enables Cloud Run, Cloud Build, Artifact Registry, and Secret Manager; creates the
-`gtm-agent-runtime` service account; and makes sure three secrets exist, asking for each value
-with hidden input: `ANTHROPIC_API_KEY`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`. If a secret
+`gtm-agent-runtime` service account; and makes sure four secrets exist, asking for each value
+with hidden input: `ANTHROPIC_API_KEY`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`,
+`APIFY_API_KEY`. It also lets the runtime service account read each one. If a secret
 already has a value (for example, created in the console or copied from another project), press
 Enter to keep it. Run it again any time to replace a secret.
 
@@ -69,6 +70,15 @@ for S in ANTHROPIC_API_KEY APIFY_API_KEY BLITZ_API_KEY EXA_API_KEY; do
   gcloud secrets versions access latest --secret="$S" --project="$SRC" \
     | gcloud secrets create "$S" --project="$DST" --replication-policy=automatic --data-file=-
 done
+```
+
+A copied secret isn't readable by the app until the runtime service account is allowed to read
+it (the setup script does this for the four secrets it knows; run it again, or grant one by hand):
+
+```bash
+gcloud secrets add-iam-policy-binding APIFY_API_KEY --project=applied-ai-portfolio \
+  --member="serviceAccount:gtm-agent-runtime@applied-ai-portfolio.iam.gserviceaccount.com" \
+  --role="roles/secretmanager.secretAccessor"
 ```
 
 ## 5. First deploy (by hand, once)
@@ -119,7 +129,7 @@ It replies "I'm on it...running" in the thread, then the answer.
 ## Security notes
 
 - The URL is public so Slack can reach it. Every Slack request is checked against the signing
-  secret, and the web UI routes are switched off (`DISABLE_WEB_UI=1`).
+  secret, and the only other route is `/health`.
 - Bash runs only safe-list commands (read-only: `ls`, `cat`, `git log`, …). Everything else is
   blocked, because nobody in Slack can approve it.
 - The agent works on a throwaway copy of the image's code (`SANDBOX=temp-copy`).

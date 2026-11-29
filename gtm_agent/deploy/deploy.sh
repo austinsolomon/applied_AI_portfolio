@@ -12,13 +12,21 @@ PROJECT_ID=${PROJECT_ID:?set PROJECT_ID, e.g. applied-ai-portfolio}
 REGION=${REGION:-us-central1}
 SERVICE=${SERVICE:-gtm-agent}
 RUNTIME_SA="gtm-agent-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
-SOURCE_DIR="$(cd "$(dirname "$0")/.." && pwd)"   # gtm_agent/, where the Dockerfile is
+AGENT_DIR="$(cd "$(dirname "$0")/.." && pwd)"   # gtm_agent/, where the Dockerfile is
+GRAPHS_DIR="$(cd "$AGENT_DIR/../gtm_agent_graphs" && pwd)"
+
+# Cloud Run builds from one folder, so put the agent and the graphs it calls together in a
+# temporary build folder: gtm_agent/'s files at the top, gtm_agent_graphs/ inside it.
+SOURCE_DIR="$(mktemp -d)"
+trap 'rm -rf "$SOURCE_DIR"' EXIT
+cp -R "$AGENT_DIR/." "$SOURCE_DIR/"
+cp -R "$GRAPHS_DIR" "$SOURCE_DIR/gtm_agent_graphs"
 
 gcloud config set project "$PROJECT_ID"
 
 # --quiet: never stop to ask a question, so the same command works in GitHub Actions.
 # --allow-unauthenticated: Slack must be able to call the URL; the Slack route checks Slack's
-#   signature on every request, and the web UI is switched off (DISABLE_WEB_UI=1).
+#   signature on every request, and there is no other route besides /health.
 # --no-cpu-throttling: keep CPU after the 200 response, so the agent run started in the
 #   background isn't paused. Billed only while an instance is up; min instances is 0.
 # --timeout 900: Slack gets its 200 at once; this only bounds the request itself.
@@ -36,7 +44,7 @@ gcloud run deploy "$SERVICE" \
   --memory 2Gi \
   --timeout 900 \
   --set-env-vars "MODEL=claude-sonnet-5-5,ALLOWED_SLACK_USER_IDS=${ALLOWED_SLACK_USER_IDS:-}" \
-  --set-secrets "ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest,SLACK_BOT_TOKEN=SLACK_BOT_TOKEN:latest,SLACK_SIGNING_SECRET=SLACK_SIGNING_SECRET:latest"
+  --set-secrets "ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest,SLACK_BOT_TOKEN=SLACK_BOT_TOKEN:latest,SLACK_SIGNING_SECRET=SLACK_SIGNING_SECRET:latest,APIFY_API_KEY=APIFY_API_KEY:latest"
 
 url=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')
 echo
