@@ -1,11 +1,6 @@
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from apify_config import ACTOR, configure_apify  # noqa: E402
+from leadgen.apify_config import ACTOR, configure_apify
 
 
 def test_defaults_give_a_small_capped_run():

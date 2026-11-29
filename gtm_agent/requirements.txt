@@ -3,3 +3,4 @@ fastapi
 uvicorn
 pydantic>=2
 httpx
+apify-client>=2.3,<3
