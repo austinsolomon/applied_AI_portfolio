@@ -18,13 +18,13 @@ def test_message_is_a_summary_plus_one_table():
     assert [b["type"] for b in blocks] == ["section", "table"]
     assert blocks[0]["text"]["text"] == '*2 leads for "photographers" in New York, NY · 2 apify · $0.04*'
     header, first, second = blocks[1]["rows"]
-    assert [c["text"] for c in header] == ["#", "Business", "Website", "Phone", "Address", "Source"]
+    assert [c["text"] for c in header] == ["#", "Business", "Website", "Email", "Phone", "Address", "Source"]
     assert first[2]["elements"][0]["elements"][0] == {"type": "link", "url": "http://www.illusionphotonyc.com/",
                                                        "text": "illusionphotonyc.com"}
-    assert [c.get("text") for c in second] == ["2", "Atèpá Media", "—", "—", "—", "apify"]
+    assert [c.get("text") for c in second] == ["2", "Atèpá Media", "—", "—", "—", "—", "apify"]
     # Every column has an explicit setting (null/empty settings can make Slack reject the table).
     assert all(setting for setting in blocks[1]["column_settings"])
-    assert len(blocks[1]["column_settings"]) == 6
+    assert len(blocks[1]["column_settings"]) == 7
     assert text.splitlines()[1] == "1. Illusion Photo · illusionphotonyc.com · (718) 991-8588 · 1641 Westchester Ave · apify"
 
 

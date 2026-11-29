@@ -13,7 +13,7 @@ set -euo pipefail
 PROJECT_ID=${PROJECT_ID:?set PROJECT_ID, e.g. applied-ai-portfolio}
 RUNTIME_SA="gtm-agent-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
 # Secret names match the environment variable names the app reads.
-SECRETS=(ANTHROPIC_API_KEY SLACK_BOT_TOKEN SLACK_SIGNING_SECRET APIFY_API_KEY)
+SECRETS=(ANTHROPIC_API_KEY SLACK_BOT_TOKEN SLACK_SIGNING_SECRET APIFY_API_KEY EXA_API_KEY)
 
 gcloud config set project "$PROJECT_ID"
 

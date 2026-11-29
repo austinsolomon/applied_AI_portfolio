@@ -6,7 +6,7 @@ posting, so nothing trails after the table.
 
     10 leads for "photographers" in New York, NY · 10 apify · $0.04
     ┌───┬──────────────┬──────────────┬──────────────┬─────────┬────────┐
-    │ # │ Business     │ Website      │ Phone        │ Address │ Source │
+    │ # │ Business     │ Website      │ Email / Phone│ Address │ Source │
     ├───┼──────────────┼──────────────┼──────────────┼─────────┼────────┤
     │ 1 │ Illusion …   │ illusion…com │ (718) 991-…  │ 1641 …  │ apify  │
     └───┴──────────────┴──────────────┴──────────────┴─────────┴────────┘
@@ -25,13 +25,14 @@ MAX_ROWS = 99
 # Stay well under Slack's 40,000-character message limit for the plain-text version.
 MAX_CHARS = 3_500
 
-HEADERS = ["#", "Business", "Website", "Phone", "Address", "Source"]
+HEADERS = ["#", "Business", "Website", "Email", "Phone", "Address", "Source"]
 
 
-def summary_line(keyword: str, location: str, leads: list[Lead], costs: list[tuple[str, float]]) -> str:
+def summary_line(keyword: str, location: str, leads: list[Lead], costs: list[tuple[str, float]], merged: int = 0) -> str:
     total = sum(cost for _, cost in costs)
     by_source = " · ".join(f"{sum(1 for l in leads if l.source == s)} {s}" for s in dict.fromkeys(l.source for l in leads))
-    return f'{len(leads)} leads for "{keyword}" in {location}' + (f" · {by_source}" if leads else "") + f" · ${total:.2f}"
+    dupes = f" · {merged} duplicate{'s' if merged != 1 else ''} merged" if merged else ""
+    return f'{len(leads)} leads for "{keyword}" in {location}' + (f" · {by_source}" if leads else "") + dupes + f" · ${total:.2f}"
 
 
 def domain(url: str) -> str:
@@ -54,18 +55,18 @@ def link_cell(url: str | None) -> dict:
 def leads_table(leads: list[Lead]) -> dict:
     rows = [[text_cell(h) for h in HEADERS]]
     for n, lead in enumerate(leads[:MAX_ROWS], 1):
-        rows.append([text_cell(n), text_cell(lead.name), link_cell(lead.website), text_cell(lead.phone),
-                     text_cell(lead.address), text_cell(lead.source)])
+        rows.append([text_cell(n), text_cell(lead.name), link_cell(lead.website), text_cell(lead.email),
+                     text_cell(lead.phone), text_cell(lead.address), text_cell(lead.source)])
     # Wrap the long columns (Business, Address); right-align the row number.
     return {"type": "table", "rows": rows,
             "column_settings": [{"align": "right"}, {"is_wrapped": True}, {"align": "left"}, {"align": "left"},
-                                {"is_wrapped": True}, {"align": "left"}]}
+                                {"align": "left"}, {"is_wrapped": True}, {"align": "left"}]}
 
 
 def format_leads(keyword: str, location: str, leads: list[Lead], costs: list[tuple[str, float]],
-                 errors: list[str]) -> tuple[str, list[dict]]:
+                 errors: list[str], merged: int = 0) -> tuple[str, list[dict]]:
     """The message as (text, blocks): a summary, the leads table, and any problems."""
-    summary = summary_line(keyword, location, leads, costs)
+    summary = summary_line(keyword, location, leads, costs, merged)
     blocks: list[dict] = [{"type": "section", "text": {"type": "mrkdwn", "text": f"*{summary}*"}}]
     if leads:
         blocks.append(leads_table(leads))
@@ -82,7 +83,7 @@ def plain_text(summary: str, leads: list[Lead], errors: list[str]) -> str:
     """The same content as numbered lines: for notifications, and the fallback if blocks fail."""
     lines = [summary]
     for n, lead in enumerate(leads, 1):
-        details = " · ".join(part for part in (lead.website and domain(lead.website), lead.phone, lead.address) if part)
+        details = " · ".join(part for part in (lead.website and domain(lead.website), lead.email, lead.phone, lead.address) if part)
         lines.append(f"{n}. {lead.name}" + (f" · {details}" if details else "") + f" · {lead.source}")
     if not leads:
         lines.append("No leads found.")

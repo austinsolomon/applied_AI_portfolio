@@ -44,7 +44,7 @@ gcloud run deploy "$SERVICE" \
   --memory 2Gi \
   --timeout 900 \
   --set-env-vars "MODEL=claude-sonnet-5-5,ALLOWED_SLACK_USER_IDS=${ALLOWED_SLACK_USER_IDS:-}" \
-  --set-secrets "ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest,SLACK_BOT_TOKEN=SLACK_BOT_TOKEN:latest,SLACK_SIGNING_SECRET=SLACK_SIGNING_SECRET:latest,APIFY_API_KEY=APIFY_API_KEY:latest"
+  --set-secrets "ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest,SLACK_BOT_TOKEN=SLACK_BOT_TOKEN:latest,SLACK_SIGNING_SECRET=SLACK_SIGNING_SECRET:latest,APIFY_API_KEY=APIFY_API_KEY:latest,EXA_API_KEY=EXA_API_KEY:latest"
 
 url=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')
 echo
