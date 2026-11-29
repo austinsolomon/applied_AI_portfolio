@@ -14,8 +14,8 @@ class Recorder:
     def __init__(self):
         self.posts = []
 
-    async def post(self, channel, thread_ts, text):
-        self.posts.append((channel, thread_ts, text))
+    async def post(self, channel, thread_ts, text, blocks=None):
+        self.posts.append((channel, thread_ts, text, blocks))
 
 
 def run(state, monkeypatch, result=None, error=None):
@@ -41,13 +41,16 @@ def test_default_request_runs_apify_and_posts_tagged_leads(monkeypatch):
 
     assert calls[0].run_input()["searchStringsArray"] == ["dentists"]
     assert calls[0].max_places == 10
-    [(channel, thread_ts, text)] = posts
+    [(channel, thread_ts, text, blocks)] = posts
     assert (channel, thread_ts) == ("C1", "111.1")
     assert text.splitlines() == [
-        '2 leads for "dentists" in Boulder, CO (2 apify) · $0.04',
-        "1. Dental 1 · https://dental1.com · (303) 555-0101 · 1 Pearl St · apify",
-        "2. Dental 2 · https://dental2.com · (303) 555-0102 · 2 Pearl St · apify",
+        '2 leads for "dentists" in Boulder, CO · 2 apify · $0.04',
+        "1. Dental 1 · dental1.com · (303) 555-0101 · 1 Pearl St · apify",
+        "2. Dental 2 · dental2.com · (303) 555-0102 · 2 Pearl St · apify",
     ]
+    table = next(b for b in blocks if b["type"] == "table")
+    assert [c["text"] for c in table["rows"][0]] == ["#", "Business", "Website", "Phone", "Address", "Source"]
+    assert len(table["rows"]) == 3
 
 
 def test_count_is_passed_to_apify(monkeypatch):
@@ -61,6 +64,7 @@ def test_unknown_source_is_reported_and_skipped(monkeypatch):
     assert calls == []
     assert posts[0][2].splitlines() == [
         '0 leads for "dentists" in Boulder, CO · $0.00', "No leads found.", "⚠️ exa isn't available yet"]
+    assert not any(b["type"] == "table" for b in posts[0][3])
 
 
 def test_bad_input_skips_apify_and_explains(monkeypatch):

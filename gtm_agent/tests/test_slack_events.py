@@ -135,3 +135,21 @@ def test_agent_failure_is_reported_in_the_thread(client, monkeypatch):
     body = mention()
     client.post("/slack/events", content=body, headers=signed_headers(body))
     assert "model unavailable" in client.calls["posts"][-1][2]
+
+
+def test_post_sends_blocks_without_link_previews_and_falls_back_to_text(monkeypatch):
+    import asyncio
+
+    sent = []
+
+    async def fake_post_message(payload):
+        sent.append(payload)
+        return {"ok": "blocks" not in payload, "error": "invalid_blocks"}
+
+    monkeypatch.setattr(slack_events, "_post_message", fake_post_message)
+    asyncio.run(slack_events.post_to_slack("C1", "111.1", "summary", blocks=[{"type": "table", "rows": []}]))
+
+    assert len(sent) == 2
+    assert sent[0]["blocks"] == [{"type": "table", "rows": []}]
+    assert sent[0]["unfurl_links"] is False and sent[0]["unfurl_media"] is False
+    assert "blocks" not in sent[1] and sent[1]["text"] == "summary"

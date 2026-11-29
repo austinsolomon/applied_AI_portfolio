@@ -94,19 +94,32 @@ def prompt_from_event(event: dict) -> str | None:
     return None
 
 
-async def post_to_slack(channel: str, thread_ts: str, text: str) -> None:
-    """Post a message in a thread with chat.postMessage."""
+async def post_to_slack(channel: str, thread_ts: str, text: str, blocks: list[dict] | None = None) -> None:
+    """Post a message in a thread with chat.postMessage.
+
+    `blocks` (optional) is a Block Kit layout, e.g. the leads table; `text` is still sent for
+    notifications. Link previews are off, so URLs don't expand into cards under the message. If
+    Slack rejects the blocks, the message is posted again as plain text so nothing is lost.
+    """
     if len(text) > MAX_REPLY_CHARS:
         text = text[:MAX_REPLY_CHARS] + "\n…(answer cut short)"
+    message = {"channel": channel, "thread_ts": thread_ts, "text": text, "unfurl_links": False, "unfurl_media": False}
+    body = await _post_message({**message, "blocks": blocks} if blocks else message)
+    if not body.get("ok") and blocks:
+        print("Slack post with blocks failed:", body.get("error"), "- retrying as plain text", flush=True)
+        body = await _post_message(message)
+    if not body.get("ok"):
+        print("Slack post failed:", body.get("error"), flush=True)
+
+
+async def _post_message(payload: dict) -> dict:
     async with httpx.AsyncClient(timeout=30) as client:
         response = await client.post(
             "https://slack.com/api/chat.postMessage",
             headers={"Authorization": f"Bearer {os.environ['SLACK_BOT_TOKEN']}"},
-            json={"channel": channel, "thread_ts": thread_ts, "text": text},
+            json=payload,
         )
-    body = response.json()
-    if not body.get("ok"):
-        print("Slack post failed:", body.get("error"), flush=True)
+    return response.json()
 
 
 async def run_agent(prompt: str) -> str:
