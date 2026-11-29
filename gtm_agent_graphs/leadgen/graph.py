@@ -10,14 +10,14 @@ and the graph decides which steps run:
   route            check the request, pick the sources (default: Apify)
   apify_configure  step 1: Apify settings and caps (apify_config.py)
   apify_run        steps 2-3: run, and stop it if it overruns (apify_run.py)
-  deliver          post the leads, tagged by source, in the Slack thread
+  deliver          post the leads as a Slack table, tagged by source, in the thread
 
 New steps (Exa, merge, dedupe, Salesforce) are new nodes and new routing rules here, not new
 tools for the agent.
 
 Outside services come in through the run's config, so tests pass fakes:
   config["configurable"]["apify_client"]  a function returning an Apify client
-  config["configurable"]["post"]          async post(channel, thread_ts, text)
+  config["configurable"]["post"]          async post(channel, thread_ts, text, blocks=None)
 """
 
 import asyncio
@@ -90,10 +90,10 @@ async def apify_run(state: LeadgenState, config: RunnableConfig) -> dict:
 
 
 async def deliver(state: LeadgenState, config: RunnableConfig) -> dict:
-    """Post the leads (or what went wrong) in the Slack thread the request came from."""
-    text = format_leads(state.get("keyword", ""), state.get("location", ""), state.get("leads", []),
-                        state.get("costs", []), state.get("errors", []))
-    await config["configurable"]["post"](state["channel"], state["thread_ts"], text)
+    """Post the leads as a table (or what went wrong) in the Slack thread the request came from."""
+    text, blocks = format_leads(state.get("keyword", ""), state.get("location", ""), state.get("leads", []),
+                                state.get("costs", []), state.get("errors", []))
+    await config["configurable"]["post"](state["channel"], state["thread_ts"], text, blocks=blocks)
     return {}
 
 
