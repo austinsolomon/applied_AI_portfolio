@@ -24,6 +24,8 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse, Response
 
+from request_context import slack_thread
+
 router = APIRouter()
 
 # Slack signs requests with a timestamp; anything older than this is rejected so a captured
@@ -129,6 +131,8 @@ async def run_agent(prompt: str) -> str:
 async def handle_message(prompt: str, channel: str, thread_ts: str) -> None:
     """Background job: acknowledge in the thread, run the agent, post the answer."""
     await post_to_slack(channel, thread_ts, "I'm on it...running")
+    # Tools that hand off to a graph (gtm_tools.leadgen) read this to know where to post.
+    slack_thread.set((channel, thread_ts))
     try:
         answer = await run_agent(prompt)
     except Exception as error:  # report any failure back to the person who asked

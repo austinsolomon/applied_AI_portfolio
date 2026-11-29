@@ -1,57 +1,76 @@
 import asyncio
 
 import gtm_tools
-from gtm_tools import create_google_maps_tool
-from leadgen.apify_run import ApifyPlace, ApifyResult, ApifyRunError
+from gtm_tools import create_leadgen_tool
+from request_context import slack_thread
 
 
-def call(tool, args):
-    result = asyncio.run(tool.handler(args))
-    return result["content"][0]["text"]
+def test_leadgen_starts_the_graph_in_the_background_and_returns_at_once(monkeypatch):
+    started = []
+
+    async def fake_run_leadgen(state, apify_client, post):
+        started.append(state)
+
+    monkeypatch.setattr(gtm_tools, "run_leadgen", fake_run_leadgen)
+    tool = create_leadgen_tool(apify_client=lambda: object(), post=lambda *a: None)
+
+    async def scenario():
+        slack_thread.set(("C1", "111.1"))
+        result = await tool.handler({"keyword": " dentists ", "location": "Boulder, CO"})
+        await asyncio.sleep(0)  # let the background task start
+        return result["content"][0]["text"]
+
+    text = asyncio.run(scenario())
+    assert text == ('Started a leadgen run: apify for "dentists" in Boulder, CO, 10 per source. '
+                    "The results will be posted in this thread (usually 1-2 minutes).")
+    assert started == [{"keyword": "dentists", "location": "Boulder, CO", "sources": ["apify"], "count": 10,
+                        "channel": "C1", "thread_ts": "111.1"}]
 
 
-def fake_run(places, status="SUCCEEDED"):
-    def run_apify(config, client):
-        fake_run.config = config
-        return ApifyResult(run_id="run1", status=status, cost_usd=0.04, places=places)
+def test_leadgen_passes_sources_and_count(monkeypatch):
+    started = []
 
-    return run_apify
+    async def fake_run_leadgen(state, apify_client, post):
+        started.append(state)
 
+    monkeypatch.setattr(gtm_tools, "run_leadgen", fake_run_leadgen)
+    tool = create_leadgen_tool(apify_client=lambda: object(), post=lambda *a: None)
 
-def test_returns_numbered_places_with_cost(monkeypatch):
-    places = [
-        ApifyPlace("Summit Wealth", "https://summitwealth.com", "(303) 555-0101", "1 Main St", "Denver",
-                   "Financial planner", None, "p1"),
-        ApifyPlace("Peak Planning", None, None, None, "Denver", None, None, "p2"),
-    ]
-    monkeypatch.setattr(gtm_tools, "run_apify", fake_run(places))
-    text = call(create_google_maps_tool(make_client=lambda: object()),
-                {"keyword": " CFP financial planner ", "location": "Denver, CO"})
+    async def scenario():
+        slack_thread.set(("C1", "111.1"))
+        await tool.handler({"keyword": "CFP", "location": "Denver, CO", "sources": ["apify"], "count": 20})
+        await asyncio.sleep(0)
 
-    assert fake_run.config.run_input()["searchStringsArray"] == ["CFP financial planner"]
-    assert text.splitlines() == [
-        'Google Maps: 2 places for "CFP financial planner" in Denver, CO ($0.04, run SUCCEEDED).',
-        "1. Summit Wealth · https://summitwealth.com · (303) 555-0101 · 1 Main St",
-        "2. Peak Planning",
-    ]
+    asyncio.run(scenario())
+    assert (started[0]["sources"], started[0]["count"]) == (["apify"], 20)
 
 
-def test_missing_location_is_reported_not_run(monkeypatch):
-    monkeypatch.setattr(gtm_tools, "run_apify", fake_run([]))
-    text = call(create_google_maps_tool(make_client=lambda: object()), {"keyword": "dentists", "location": " "})
-    assert text == "Google Maps search didn't run: location is empty: say which city or area to search"
+def test_leadgen_outside_slack_refuses():
+    tool = create_leadgen_tool(apify_client=lambda: object(), post=lambda *a: None)
+    text = asyncio.run(tool.handler({"keyword": "dentists", "location": "Boulder, CO"}))["content"][0]["text"]
+    assert text.startswith("Leadgen can only run from Slack")
 
 
-def test_missing_token_is_reported(monkeypatch):
+def test_a_crashing_graph_is_reported_in_the_thread(monkeypatch):
+    posts = []
+
+    async def post(channel, thread_ts, text):
+        posts.append((channel, thread_ts, text))
+
+    class Boom:
+        async def ainvoke(self, state, config):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(gtm_tools, "leadgen_graph", Boom())
+    asyncio.run(gtm_tools.run_leadgen({"channel": "C1", "thread_ts": "111.1"}, lambda: object(), post))
+    assert posts == [("C1", "111.1", "Sorry, the leadgen run failed: boom")]
+
+
+def test_missing_apify_key_is_a_clear_error(monkeypatch):
     monkeypatch.delenv("APIFY_API_KEY", raising=False)
-    text = call(create_google_maps_tool(), {"keyword": "dentists", "location": "Boulder, CO"})
-    assert text == "Google Maps search didn't run: APIFY_API_KEY is not set, so Apify can't be called."
-
-
-def test_failed_run_is_reported(monkeypatch):
-    def failing(config, client):
-        raise ApifyRunError("Apify run run1 failed. Check the run in the Apify console.")
-
-    monkeypatch.setattr(gtm_tools, "run_apify", failing)
-    text = call(create_google_maps_tool(make_client=lambda: object()), {"keyword": "dentists", "location": "Boulder, CO"})
-    assert "run1 failed" in text
+    try:
+        gtm_tools.default_apify_client()
+    except gtm_tools.ApifyRunError as error:
+        assert str(error) == "APIFY_API_KEY is not set, so Apify can't be called."
+    else:
+        raise AssertionError("expected ApifyRunError")
