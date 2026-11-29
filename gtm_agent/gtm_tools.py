@@ -34,8 +34,9 @@ from leadgen.apify_run import ApifyRunError  # noqa: E402
 from leadgen.graph import leadgen_graph  # noqa: E402
 from leadgen.schema import DEFAULT_SOURCES, SOURCES  # noqa: E402
 
-# The Secret Manager secret and environment variable holding the Apify API token.
+# The Secret Manager secrets (and environment variables) holding the provider keys.
 APIFY_TOKEN_ENV = "APIFY_API_KEY"
+EXA_KEY_ENV = "EXA_API_KEY"
 
 # Running graphs. asyncio keeps only weak references to tasks, so they're held here until done.
 _running: set[asyncio.Task] = set()
@@ -50,13 +51,13 @@ class LeadgenInput(BaseModel):
     location: str = Field(description='City or area, e.g. "Denver, CO"')
     sources: list[str] | None = Field(
         default=None,
-        description=f"Optional. Which sources to search: {', '.join(SOURCES)}. Leave out to use the default ({', '.join(DEFAULT_SOURCES)}). "
-        '"apify" is Google Maps; use it when the person asks for Google Maps specifically.',
+        description=f"Optional. Which sources to search: {', '.join(SOURCES)}. Leave out to use the default (all of them: {', '.join(DEFAULT_SOURCES)}). "
+        '"apify" is Google Maps and "exa" is web search; name just one only when the person asks for that source specifically.',
     )
     count: int | None = Field(default=None, description="Optional. Leads per source, 1-50. Default 10.")
 
 
-LEADGEN_DESCRIPTION = """Start the leadgen pipeline: finds businesses and posts them, tagged by source, in this Slack thread.
+LEADGEN_DESCRIPTION = """Start the leadgen pipeline: finds businesses (Google Maps and Exa web search, duplicates merged) and posts them as a table in this Slack thread.
 WHEN TO USE: ANY request about leads, prospects, or finding businesses (big or small: "source 20
   leads", "check Google Maps for dentists in Boulder", "find me CFPs in Denver"). Call it ONCE per
   request; the pipeline picks its own steps.
@@ -76,23 +77,40 @@ def default_apify_client():
     return ApifyClient(token, max_retries=0)
 
 
+def default_exa_post(url: str, body: dict) -> dict:
+    """One Exa API call with the key from the environment. Called inside the graph, when Exa runs."""
+    import httpx
+
+    from leadgen.exa_source import ExaRunError
+
+    key = os.environ.get(EXA_KEY_ENV, "").strip()
+    if not key:
+        raise ExaRunError(f"{EXA_KEY_ENV} is not set, so Exa can't be called.")
+    response = httpx.post(url, json=body, headers={"x-api-key": key}, timeout=60)
+    if response.status_code >= 400:
+        raise ExaRunError(f"Exa returned HTTP {response.status_code}")
+    return response.json()
+
+
 def default_post():
     from slack_events import post_to_slack
 
     return post_to_slack
 
 
-async def run_leadgen(state: dict, apify_client: Callable, post: Callable[[str, str, str], Awaitable[None]]) -> None:
+async def run_leadgen(state: dict, apify_client: Callable, post: Callable[..., Awaitable[None]],
+                      exa_post: Callable[[str, dict], dict] = default_exa_post) -> None:
     """Run the graph to the end. If it crashes, say so in the thread instead of going quiet."""
     try:
-        await leadgen_graph.ainvoke(state, {"configurable": {"apify_client": apify_client, "post": post}})
+        await leadgen_graph.ainvoke(state, {"configurable": {"apify_client": apify_client, "exa_post": exa_post, "post": post}})
     except Exception as error:  # report any failure to the person who asked
         print("Leadgen error:", repr(error), flush=True)
         await post(state["channel"], state["thread_ts"], f"Sorry, the leadgen run failed: {error}")
 
 
-def create_leadgen_tool(apify_client: Callable = default_apify_client, post: Callable | None = None):
-    """Build the leadgen handoff. apify_client and post are swapped for fakes in tests."""
+def create_leadgen_tool(apify_client: Callable = default_apify_client, post: Callable | None = None,
+                        exa_post: Callable = default_exa_post):
+    """Build the leadgen handoff. apify_client, exa_post and post are swapped for fakes in tests."""
 
     async def leadgen(args: dict) -> dict:
         inp = LeadgenInput.model_validate(args)
@@ -108,7 +126,7 @@ def create_leadgen_tool(apify_client: Callable = default_apify_client, post: Cal
             "channel": channel,
             "thread_ts": thread_ts,
         }
-        task = asyncio.create_task(run_leadgen(state, apify_client, post or default_post()))
+        task = asyncio.create_task(run_leadgen(state, apify_client, post or default_post(), exa_post))
         _running.add(task)
         task.add_done_callback(_running.discard)
         return text_result(

@@ -7,8 +7,8 @@ saying where it came from, so later steps (merge, dedupe, Salesforce) handle one
 from dataclasses import dataclass
 
 # The sources the graph knows how to run. A request may name any subset.
-SOURCES = ("apify",)
-DEFAULT_SOURCES = ["apify"]
+SOURCES = ("apify", "exa")
+DEFAULT_SOURCES = ["apify", "exa"]
 
 
 @dataclass(frozen=True)
@@ -21,3 +21,4 @@ class Lead:
     city: str | None = None
     category: str | None = None
     source_url: str | None = None  # the Google Maps link or the Exa result URL
+    email: str | None = None  # from the page text (Exa); dedupe matches on it

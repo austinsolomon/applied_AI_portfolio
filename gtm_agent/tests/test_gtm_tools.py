@@ -8,7 +8,7 @@ from request_context import slack_thread
 def test_leadgen_starts_the_graph_in_the_background_and_returns_at_once(monkeypatch):
     started = []
 
-    async def fake_run_leadgen(state, apify_client, post):
+    async def fake_run_leadgen(state, apify_client, post, exa_post):
         started.append(state)
 
     monkeypatch.setattr(gtm_tools, "run_leadgen", fake_run_leadgen)
@@ -21,16 +21,16 @@ def test_leadgen_starts_the_graph_in_the_background_and_returns_at_once(monkeypa
         return result["content"][0]["text"]
 
     text = asyncio.run(scenario())
-    assert text == ('Started a leadgen run: apify for "dentists" in Boulder, CO, 10 per source. '
+    assert text == ('Started a leadgen run: apify, exa for "dentists" in Boulder, CO, 10 per source. '
                     "The results will be posted in this thread (usually 1-2 minutes).")
-    assert started == [{"keyword": "dentists", "location": "Boulder, CO", "sources": ["apify"], "count": 10,
+    assert started == [{"keyword": "dentists", "location": "Boulder, CO", "sources": ["apify", "exa"], "count": 10,
                         "channel": "C1", "thread_ts": "111.1"}]
 
 
 def test_leadgen_passes_sources_and_count(monkeypatch):
     started = []
 
-    async def fake_run_leadgen(state, apify_client, post):
+    async def fake_run_leadgen(state, apify_client, post, exa_post):
         started.append(state)
 
     monkeypatch.setattr(gtm_tools, "run_leadgen", fake_run_leadgen)
@@ -74,3 +74,15 @@ def test_missing_apify_key_is_a_clear_error(monkeypatch):
         assert str(error) == "APIFY_API_KEY is not set, so Apify can't be called."
     else:
         raise AssertionError("expected ApifyRunError")
+
+
+def test_missing_exa_key_is_a_clear_error(monkeypatch):
+    from leadgen.exa_source import ExaRunError
+
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    try:
+        gtm_tools.default_exa_post("https://api.exa.ai/search", {})
+    except ExaRunError as error:
+        assert str(error) == "EXA_API_KEY is not set, so Exa can't be called."
+    else:
+        raise AssertionError("expected ExaRunError")

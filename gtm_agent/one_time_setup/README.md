@@ -56,9 +56,9 @@ PROJECT_ID=applied-ai-portfolio gtm_agent/one_time_setup/gcp/gcp_project_setup.s
 ```
 
 It enables Cloud Run, Cloud Build, Artifact Registry, and Secret Manager; creates the
-`gtm-agent-runtime` service account; and makes sure four secrets exist, asking for each value
+`gtm-agent-runtime` service account; and makes sure five secrets exist, asking for each value
 with hidden input: `ANTHROPIC_API_KEY`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`,
-`APIFY_API_KEY`. It also lets the runtime service account read each one. If a secret
+`APIFY_API_KEY`, `EXA_API_KEY`. It also lets the runtime service account read each one. If a secret
 already has a value (for example, created in the console or copied from another project), press
 Enter to keep it. Run it again any time to replace a secret.
 
@@ -73,13 +73,15 @@ done
 ```
 
 A copied secret isn't readable by the app until the runtime service account is allowed to read
-it (the setup script does this for the four secrets it knows; run it again, or grant one by hand):
+it (the setup script does this for the five secrets it knows; run it again, or grant one by hand):
 
 ```bash
 gcloud secrets add-iam-policy-binding APIFY_API_KEY --project=applied-ai-portfolio \
   --member="serviceAccount:gtm-agent-runtime@applied-ai-portfolio.iam.gserviceaccount.com" \
   --role="roles/secretmanager.secretAccessor"
 ```
+
+Same for `EXA_API_KEY`.
 
 ## 5. First deploy (by hand, once)
 

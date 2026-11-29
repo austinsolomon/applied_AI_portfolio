@@ -5,8 +5,8 @@ Every lead request goes through this graph. The GTM agent has one handoff tool, 
 decides which steps run and posts the results in the Slack thread itself.
 
 ```
-Slack: "@gtm-agent check google maps
-        for dentists in Boulder, CO"
+Slack: "@gtm-agent find dentists
+        in Las Vegas, NV"
      │
      ▼
 agent ── leadgen(keyword, location,
@@ -15,24 +15,32 @@ agent ── leadgen(keyword, location,
      ▼
 graph.py (background)
  route ─┬─▶ apify_configure
-        │        │
         │        ▼
-        │   apify_run  (stops it if it overruns)
+        │   apify_run (Google Maps)
         │        │
-        └────────┴─▶ deliver
-                       │
+        ├─▶ exa_configure
+        │        ▼
+        │   exa_run (web search)
+        │        │
+        └────────┴─▶ dedupe
                        ▼
-        leads, tagged by source, in the thread
+                    deliver
+                       ▼
+     one Slack table, tagged by source
 ```
+
+Both sources run side by side by default (10 each). `dedupe` merges leads with the same
+email or the same phone into one row tagged `apify+exa`.
 
 | File | Step |
 |---|---|
 | `graph.py` | The graph: state, nodes, routing |
 | `schema.py` | `Lead`, the one shape every source maps into |
-| `apify_config.py` | Step 1: Apify Google Maps settings and caps |
-| `apify_run.py` | Steps 2-3: run, poll, abort if needed, read places |
-| `deliver.py` | The Slack text: numbered leads tagged by source, cost, problems |
+| `apify_config.py` | Google Maps step 1: Apify settings and caps |
+| `apify_run.py` | Google Maps steps 2-3: run, poll, abort if needed, read places |
+| `exa_source.py` | Exa: query and settings, one search, email and phone from page text |
+| `dedupe.py` | One row per business: same email or same phone |
+| `deliver.py` | The Slack message: summary line plus a table tagged by source |
 
-Next: Exa as a second source (`exa_config.py`, `exa_run.py`, new nodes and a merge), then
-approval, dedupe and Salesforce, rebuilt from the shipped
+Next: approval, qualification and Salesforce, rebuilt from the shipped
 [leadgen pipeline](../../past_builds/leadgen_pipeline_agents/).
