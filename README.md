@@ -15,7 +15,7 @@ still to build. What exists:
 
 | Folder | What's there now | What's missing |
 |---|---|---|
-| [`gtm_agent/`](gtm_agent/) | My [Python coding harness](past_builds/vercel_coding_harness/) (Claude Agent SDK), hosted on Cloud Run and reachable from Slack (@mention or DM), redeployed on every merge. It still behaves as a coding assistant: a CLI and a local web UI; a Sonnet parent agent with Haiku explorer and executor subagents; tools for reading, searching, bash, todos, questions, and skills; three approval modes; a local or throwaway sandbox; and token and cost logging per step. | Everything GTM-specific: no CRM or enrichment tools, no Slack buttons; no front door or dispatcher; no profiles (settings come from startup flags); no saved state (conversations and pending approvals live in memory and are lost on restart); no way to start a graph. |
+| [`gtm_agent/`](gtm_agent/) | My [Python coding harness](past_builds/vercel_coding_harness/) (Claude Agent SDK), hosted on Cloud Run and reachable from Slack (@mention or DM), redeployed on every merge. Slack is its only entry point (no CLI or web UI). It still behaves as a coding assistant: a Sonnet parent agent with Haiku explorer and executor subagents; tools for reading, searching, bash, todos, questions, and skills; three approval modes; a local or throwaway sandbox; and token and cost logging per step. | Everything GTM-specific: no CRM or enrichment tools, no Slack buttons; no front door or dispatcher; no profiles (settings come from startup flags); no saved state (conversations and pending approvals live in memory and are lost on restart); no way to start a graph. |
 | [`gtm_agent_graphs/`](gtm_agent_graphs/) | Two folders, `leadgen/` and `outreach/`, each holding only a README that describes the planned graph. | All code. Neither graph exists yet. |
 | [`past_builds/`](past_builds/) | Five finished projects, including the [leadgen pipeline](past_builds/leadgen_pipeline_agents/), which runs in production every week. | Nothing; these are complete. The leadgen pipeline is not connected to the GTM agent; it is the reference that graph 1 will be rebuilt from. |
 
@@ -46,12 +46,12 @@ Each layer, what it will do, what exists today, and the roadmap step that builds
 
 | Layer | Target | Today | Step |
 |---|---|---|---|
-| **1. Ingestion** | Every request (webhook, cron, Slack, chat UI) arrives through one front door. | Slack (`POST /slack/events` on Cloud Run) plus the harness's CLI and local web UI. No webhook or cron entry, and no queue yet. | 1, 5 |
+| **1. Ingestion** | Every request (webhook, cron, Slack, chat UI) arrives through one front door. | Slack only (`POST /slack/events` on Cloud Run). No webhook or cron entry, and no queue yet. | 1, 5 |
 | **2. Dispatch** | Each request is classified by who asked and what they want, then given a profile: permissions, tools, subagents, sandbox, approval mode, and budget. | None. Every run gets the same setup, chosen by startup flags. | 2, 3 |
 | **3. Reasoning agent** | One main agent (Claude Agent SDK) is built fresh from that profile. It plans, decides, and hands the work to the right graph. | The agent loop exists (parent plus subagents), but it is built once at startup, has only coding tools, and cannot start a graph. The web server already builds agent options per request, which is the seed of the factory. | 2, 4 |
 | **4. Graphs** | Durable workflows, one per job. Minimize LLM calls, maximize plain code. | None in `gtm_agent_graphs/`. The shipped leadgen pipeline shows the pattern (fixed Python stages, a Postgres job queue, checkpoints, two bounded agents) and is the reference for graph 1. | 8, 9, 10 |
 | **5. Shared layer** | Subagents keep context clean; every tool has a contract and capped output; prompts are cached; every decision (tools, tokens, cost) is logged; writes and spend need approval at first; failures and human corrections become evals. | Partly there, from the harness: subagents with their own context, tool contracts and capped output, prompt caching, per-step token and cost logging (printed, not stored), and per-command approval. Missing: stored traces, budget reservations, audit logging, and evals. | 4, 6, 11 |
-| **6. Delivery** | Output goes where reps already work: the CRM, Slack, or their AI assistant. | Answers are posted in the Slack thread (plain text, no buttons yet), or in the terminal or local web UI. | 7, 9 |
+| **6. Delivery** | Output goes where reps already work: the CRM, Slack, or their AI assistant. | Answers are posted in the Slack thread (plain text, no buttons yet). | 7, 9 |
 
 ## Use cases
 

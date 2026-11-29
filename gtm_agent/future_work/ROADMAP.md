@@ -51,20 +51,17 @@ What was built:
 
 ## 1. Clean front door
 
-- **Before:** Replies show raw `**bold**` and `## headings`. A DM that also @mentions the bot
-  runs twice and posts two answers. The Slack code is added to `server.py`, so the original
-  harness file is changed.
-- **After:** Replies look normal in Slack, with one answer per message. `app.py` is the cloud
-  entry point and `server.py` goes back to the original, so it's clear which code is Slack and
-  which is the harness.
+- **Before:** Replies show raw `**bold**` and `## headings`. The agent could also be reached
+  through a CLI and a local web UI, alongside Slack.
+- **After:** Replies look normal in Slack. Slack is the only entry point: `app.py` hosts the
+  Slack route and `/health`, and the web UI and CLI are gone.
 
 Tasks:
-- [ ] `app.py`: the FastAPI app for Cloud Run (`/health`, the Slack router); Dockerfile runs it
-- [ ] Restore `server.py` to the original harness version (local web UI only)
+- [x] `app.py`: the only entry point (`/slack/events`, `/health`); Dockerfile runs it
+- [x] Remove the web UI (`server.py`, `public/`) and the CLI (`index.py` → `agent.py`, setup only)
 - [ ] Convert Markdown answers to Slack mrkdwn (bold, links, headings, code blocks)
-- [ ] Handle each DM once: ignore `app_mention` events in IM channels (the `message.im` event
-  already covers them)
-- [ ] Tests for the conversion and the single run
+- [ ] Test for the conversion
+- Checked, no fix needed: a DM with an @mention gets one answer (Slack sends only the DM event)
 
 Origin: issues found while getting the harness live; todos 3 (`server.py` gaps).
 
@@ -78,8 +75,7 @@ Origin: issues found while getting the harness live; todos 3 (`server.py` gaps).
 
 Tasks:
 - [ ] Move coding tools: `tools.py` → `tools/coding.py`; existing tests still pass
-- [ ] Factory: `make_options(events)` → `build_options(profile, context)`; every surface (Slack,
-  CLI, web UI) calls it
+- [ ] Factory: `agent.options` → `build_options(profile, context)`, built per request
 - [ ] GTM system prompt: role, how to read leadgen requests, never spend outside the approval
   flow, reply in the thread
 - [ ] GTM tools (in-process MCP server), each with a when-to-use contract and capped output:
@@ -89,7 +85,6 @@ Tasks:
 - [ ] `can_use_tool` for GTM: allow the profile's tools; refuse built-in and unlisted tools
 - [ ] Evaluate the SDK's built-in features before keeping custom versions: `AskUserQuestion`,
   `TodoWrite`, native subagents (`agents=`), native skills
-- [ ] CLI for local testing: `gtm-agent ask "source 20 leads in Denver"`
 - [ ] Tests: tool contracts, tool filtering, "source 20 leads in Denver" calls `start_leadgen`
   (recorded model response)
 

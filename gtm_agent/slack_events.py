@@ -5,9 +5,8 @@ within 3 seconds and retries if it doesn't get one, but an agent run takes much 
 route checks the request, starts the run in the background, and returns 200 straight away. When
 the run finishes, the answer is posted to the same thread with chat.postMessage.
 
-The agent is the harness exactly as it runs from the CLI (index.options): same tools, same
-prompt, and the same bash policy, where safe-list commands run and everything else is blocked,
-because nobody in Slack can click Approve.
+The agent is built once in agent.py (agent.options): its tools, prompt, and bash policy, where
+safe-list commands run and everything else is blocked, because nobody in Slack can click Approve.
 
 Needs: SLACK_SIGNING_SECRET and SLACK_BOT_TOKEN in the environment (from Secret Manager on Cloud
 Run). Optional: ALLOWED_SLACK_USER_IDS, a comma-separated list of Slack user IDs allowed to use
@@ -112,7 +111,7 @@ async def run_agent(prompt: str) -> str:
     """Run the harness on one prompt and return its final answer as text."""
     from claude_agent_sdk import AssistantMessage, ClaudeSDKClient, ResultMessage, TextBlock
 
-    from index import options  # imported here so tests can run without starting the harness
+    from agent import options  # imported here so tests can run without starting the agent
 
     texts: list[str] = []
     final: str | None = None
