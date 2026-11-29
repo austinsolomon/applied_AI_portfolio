@@ -1,7 +1,12 @@
-"""GTM tools: the agent's way into the GTM graphs.
+"""GTM tools: the agent's handoffs to the GTM graphs.
 
-searchGoogleMaps runs steps 1-3 of the leadgen graph (configure, run, stop the Apify Google Maps
-scraper) and returns the places as short lines the agent can repeat in Slack.
+There is one tool per graph, not one per step. For anything leadgen-related the agent calls
+`leadgen` once; the graph (gtm_agent_graphs/leadgen/graph.py) decides which steps run and posts
+the results in the Slack thread itself:
+
+    agent ── leadgen(keyword, location, sources?, count?) ──▶ "Started…"  (agent is done)
+                    │
+                    └─▶ leadgen graph (background) ──▶ results posted in the thread
 
 The graph code lives in gtm_agent_graphs/, next to gtm_agent/ in the repo and inside the
 container at /app/gtm_agent_graphs (deploy.sh copies it in), so that folder goes on the import
@@ -11,11 +16,13 @@ path here.
 import asyncio
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from claude_agent_sdk import tool
 from pydantic import BaseModel, Field
+
+from request_context import slack_thread
 
 HERE = Path(__file__).resolve().parent
 for graphs_dir in (HERE / "gtm_agent_graphs", HERE.parent / "gtm_agent_graphs"):
@@ -23,42 +30,44 @@ for graphs_dir in (HERE / "gtm_agent_graphs", HERE.parent / "gtm_agent_graphs"):
         sys.path.insert(0, str(graphs_dir))
         break
 
-from leadgen.apify_config import configure_apify  # noqa: E402
-from leadgen.apify_run import ApifyResult, ApifyRunError, run_apify  # noqa: E402
+from leadgen.apify_run import ApifyRunError  # noqa: E402
+from leadgen.graph import leadgen_graph  # noqa: E402
+from leadgen.schema import DEFAULT_SOURCES, SOURCES  # noqa: E402
 
 # The Secret Manager secret and environment variable holding the Apify API token.
 APIFY_TOKEN_ENV = "APIFY_API_KEY"
+
+# Running graphs. asyncio keeps only weak references to tasks, so they're held here until done.
+_running: set[asyncio.Task] = set()
 
 
 def text_result(text: str) -> dict:
     return {"content": [{"type": "text", "text": text}]}
 
 
-class GoogleMapsInput(BaseModel):
-    keyword: str = Field(description='What kind of business, e.g. "CFP financial planner"')
+class LeadgenInput(BaseModel):
+    keyword: str = Field(description='What kind of business, e.g. "CFP financial planner" or "dentists"')
     location: str = Field(description='City or area, e.g. "Denver, CO"')
+    sources: list[str] | None = Field(
+        default=None,
+        description=f"Optional. Which sources to search: {', '.join(SOURCES)}. Leave out to use the default ({', '.join(DEFAULT_SOURCES)}). "
+        '"apify" is Google Maps; use it when the person asks for Google Maps specifically.',
+    )
+    count: int | None = Field(default=None, description="Optional. Leads per source, 1-50. Default 10.")
 
 
-GOOGLE_MAPS_DESCRIPTION = """Find local businesses on Google Maps (Apify). Returns up to 10 places
-with name, website, phone and address.
-WHEN TO USE: someone asks for leads or businesses and has given both a business type and a
-  location.
-WHEN NOT TO USE: the business type or the location is missing; ask for it first.
-COST: real money, capped at $0.50 per call. Call it once per request; don't retry on failure."""
+LEADGEN_DESCRIPTION = """Start the leadgen pipeline: finds businesses and posts them, tagged by source, in this Slack thread.
+WHEN TO USE: ANY request about leads, prospects, or finding businesses (big or small: "source 20
+  leads", "check Google Maps for dentists in Boulder", "find me CFPs in Denver"). Call it ONCE per
+  request; the pipeline picks its own steps.
+WHEN NOT TO USE: the business type or the location is missing; ask for it first, in one short message.
+DO NOT: search for leads with any other tool, or call this again to "check" a run.
+RETURNS: right away, once the run has started. The pipeline posts the leads in this thread itself
+  (usually 1-2 minutes), so tell the person it has started and stop. COST: real money, capped."""
 
 
-def format_result(keyword: str, location: str, result: ApifyResult) -> str:
-    """The places as numbered lines, plus the run's status and cost."""
-    header = f'Google Maps: {len(result.places)} places for "{keyword}" in {location} (${result.cost_usd:.2f}, run {result.status}).'
-    lines = []
-    for n, place in enumerate(result.places, 1):
-        details = " · ".join(part for part in (place.website, place.phone, place.address) if part)
-        lines.append(f"{n}. {place.name}" + (f" · {details}" if details else ""))
-    return "\n".join([header, *lines]) if lines else header + "\nNo places found."
-
-
-def default_client():
-    """The real Apify client, built from the token in the environment."""
+def default_apify_client():
+    """The real Apify client, built from the key. Called inside the graph, when Apify runs."""
     from apify_client import ApifyClient
 
     token = os.environ.get(APIFY_TOKEN_ENV, "").strip()
@@ -67,17 +76,44 @@ def default_client():
     return ApifyClient(token, max_retries=0)
 
 
-def create_google_maps_tool(make_client: Callable = default_client):
-    """Build searchGoogleMaps. make_client is swapped for a fake in tests."""
+def default_post():
+    from slack_events import post_to_slack
 
-    async def search_google_maps(args: dict) -> dict:
-        inp = GoogleMapsInput.model_validate(args)
-        try:
-            config = configure_apify(inp.keyword, inp.location)
-            # The Apify client is synchronous; run it in a thread so the server stays responsive.
-            result = await asyncio.to_thread(run_apify, config, make_client())
-        except (ValueError, ApifyRunError) as error:
-            return text_result(f"Google Maps search didn't run: {error}")
-        return text_result(format_result(config.keyword, config.location, result))
+    return post_to_slack
 
-    return tool("searchGoogleMaps", GOOGLE_MAPS_DESCRIPTION, GoogleMapsInput.model_json_schema())(search_google_maps)
+
+async def run_leadgen(state: dict, apify_client: Callable, post: Callable[[str, str, str], Awaitable[None]]) -> None:
+    """Run the graph to the end. If it crashes, say so in the thread instead of going quiet."""
+    try:
+        await leadgen_graph.ainvoke(state, {"configurable": {"apify_client": apify_client, "post": post}})
+    except Exception as error:  # report any failure to the person who asked
+        print("Leadgen error:", repr(error), flush=True)
+        await post(state["channel"], state["thread_ts"], f"Sorry, the leadgen run failed: {error}")
+
+
+def create_leadgen_tool(apify_client: Callable = default_apify_client, post: Callable | None = None):
+    """Build the leadgen handoff. apify_client and post are swapped for fakes in tests."""
+
+    async def leadgen(args: dict) -> dict:
+        inp = LeadgenInput.model_validate(args)
+        thread = slack_thread.get()
+        if thread is None:
+            return text_result("Leadgen can only run from Slack: there's no Slack thread to post results to.")
+        channel, thread_ts = thread
+        state = {
+            "keyword": inp.keyword.strip(),
+            "location": inp.location.strip(),
+            "sources": inp.sources or DEFAULT_SOURCES,
+            "count": inp.count or 10,
+            "channel": channel,
+            "thread_ts": thread_ts,
+        }
+        task = asyncio.create_task(run_leadgen(state, apify_client, post or default_post()))
+        _running.add(task)
+        task.add_done_callback(_running.discard)
+        return text_result(
+            f'Started a leadgen run: {", ".join(state["sources"])} for "{state["keyword"]}" in {state["location"]}, '
+            f'{state["count"]} per source. The results will be posted in this thread (usually 1-2 minutes).'
+        )
+
+    return tool("leadgen", LEADGEN_DESCRIPTION, LeadgenInput.model_json_schema())(leadgen)

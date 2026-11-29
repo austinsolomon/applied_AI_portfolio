@@ -15,7 +15,7 @@ from typing import Any
 from claude_agent_sdk import SdkMcpTool
 
 from approval import ApprovalConfig, create_approval
-from gtm_tools import create_google_maps_tool
+from gtm_tools import create_leadgen_tool
 from sandbox import Sandbox
 from skills import Skill
 from tools import (
@@ -81,8 +81,8 @@ def register_builtins(
     registry.register("askUser", create_ask_user_tool())
     registry.register("todo", create_todo_tool())
     registry.register("loadSkill", create_load_skill_tool(skills))
-    # GTM: the first step of the leadgen graph (gtm_tools.py).
-    registry.register("searchGoogleMaps", create_google_maps_tool())
+    # GTM: one handoff per graph (gtm_tools.py). Every leadgen request goes through this.
+    registry.register("leadgen", create_leadgen_tool())
 
 
 def wrap_tool(
