@@ -84,10 +84,13 @@ def test_the_card_has_every_pillar_cost_and_a_learning_table(db):
 
     text, main, learning = with_pool(flow)
     rows = [[c["text"] for c in row] for row in main[1]["rows"]]
-    assert rows[0] == ["Pillar", "Metric", "Value"]
-    assert {r[0] for r in rows} >= {"Volume", "Usage", "Quality", "Time saved", "Outcomes", "Cost"}
-    assert ["Quality", "Approved (reviewed)", "1 · 33%"] in rows and ["Quality", "Approved without review", "1"] in rows
-    assert ["Outcomes", "Replies / meetings", "Not tracked yet: sending isn't built"] in rows
+    assert rows[0] == ["Pillar", "This period"]
+    assert [r[0] for r in rows[1:]] == ["Volume", "Usage", "Quality", "Review", "Time saved", "Outcomes", "Cost"]
+    assert len(rows) <= 8  # short enough that Slack shows the whole table, no "Open full table"
+    quality = dict(rows[1:])["Quality"]
+    assert quality.startswith("33% approved · 33% edited · 33% skipped (of 3 reviewed) · 40% avg edit")
+    assert dict(rows[1:])["Review"].startswith("1 approved without review")
+    assert "$0.015 per lead" in dict(rows[1:])["Cost"]  # small amounts keep 3 decimals
     assert text.startswith("GTM agent scorecard · last 7 days: 4 leads")
     table = learning[-1]  # its own message: one table per Slack message
     assert table["type"] == "table" and [c["text"] for c in table["rows"][1]] == ["repA", "v1", "2", "1", "50%", "40%"]
@@ -130,3 +133,9 @@ def test_the_tool_is_for_admins_only(monkeypatch):
     monkeypatch.setenv("ADMIN_SLACK_USER_IDS", "UADMIN")
     result = asyncio.run(flow())
     assert "admins only" in result["content"][0]["text"] and posted == []
+
+
+def test_the_learning_table_keeps_the_latest_versions_per_rep():
+    rows = [{"rep": "admin", "version": v, "reviewed": 1, "edited": 0, "edit_size": None} for v in range(1, 8)]
+    _, _, learning = scorecard.card({"days": 7, "by_rep": [], "learning": rows})
+    assert [r[1]["text"] for r in learning[-1]["rows"][1:]] == ["v4", "v5", "v6", "v7"]

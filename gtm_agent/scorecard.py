@@ -105,8 +105,9 @@ def _pct(part, whole) -> str:
     return f"{100 * _num(part) / _num(whole):.0f}%" if _num(whole) else "—"
 
 
-def _money(value) -> str:
-    return f"${_num(value):,.2f}"
+def _money(value, unit: bool = False) -> str:
+    """$0.69; per-unit amounts keep three decimals ($0.015) instead of rounding to $0.01 or $0.00."""
+    return f"${_num(value):,.3f}" if unit else f"${_num(value):,.2f}"
 
 
 def _hours(minutes: float) -> str:
@@ -117,20 +118,19 @@ def _cell(value) -> dict:
     return {"type": "raw_text", "text": str(value) if value not in (None, "") else "—"}
 
 
-def _fill_pillars(metrics: list[tuple]) -> list[tuple]:
-    """Write the pillar on every row (a blank cell would show as "—"), so each row reads alone."""
-    filled, pillar = [], ""
-    for name, metric, value in metrics:
-        pillar = name or pillar
-        filled.append((pillar, metric, value))
-    return filled
+def _latest_versions(rows: list[dict], per_rep: int) -> list[dict]:
+    """The last few style versions of each rep, so the table stays short enough to show whole."""
+    kept = []
+    for rep in dict.fromkeys(r["rep"] for r in rows):
+        kept += [r for r in rows if r["rep"] == rep][-per_rep:]
+    return kept
 
 
 def card(data: dict) -> tuple[str, list[dict], list[dict]]:
     """(notification text, metrics blocks, learning blocks).
 
-    Slack allows one table per message, so the card is two messages: every pillar and cost as one
-    table (Pillar · Metric · Value), then the learning-by-version table.
+    Slack allows one table per message, so the card is two messages: one short row per pillar
+    (Pillar · This period), then the learning-by-version table (the latest versions per rep).
     """
     leads, decided, reviewed = _num(data.get("leads")), _num(data.get("decided")), _num(data.get("reviewed"))
     saved = _num(data.get("lead_minutes")) + _num(data.get("draft_minutes")) - _num(data.get("review_seconds")) / 60
@@ -140,34 +140,35 @@ def card(data: dict) -> tuple[str, list[dict], list[dict]]:
             f"{_money(data.get('cost'))}")
     usage = ", ".join(f"{r['rep']} {r['requests']}" for r in data.get("by_rep", [])) or "—"
     median = data.get("median_seconds")
-    metrics = [
-        ("Volume", "Leadgen runs", data.get("leadgen_runs", 0)), ("", "Leads sourced", int(leads)),
-        ("", "Outreach batches", data.get("batches", 0)), ("", "Drafts written", data.get("written", 0)),
-        ("Usage", "Requests", data.get("requests", 0)), ("", "Active reps", data.get("active_reps", 0)),
-        ("", "By rep", usage),
-        ("Quality", "Approved (reviewed)", f"{data.get('approved', 0)} · {_pct(data.get('approved'), reviewed)}"),
-        ("", "Edited", f"{data.get('edited', 0)} · {_pct(data.get('edited'), reviewed)}"),
-        ("", "Skipped", f"{data.get('skipped', 0)} · {_pct(data.get('skipped'), reviewed)}"),
-        ("", "Avg edit size", f"{_num(data.get('edit_size')):.0%}" if data.get("edit_size") is not None else "—"),
-        ("", "Median time to decide", f"{_num(median):.0f} s" if median is not None else "—"),
-        ("", "Approved without review", data.get("unreviewed", 0)),
-        ("", "Reopened with Back", data.get("revised", 0)), ("", "Drafts discarded", data.get("discarded", 0)),
-        ("Time saved", "Saved", _hours(max(saved, 0))),
-        ("", "Basis", f"{int(leads)} leads + {int(decided)} drafts × 5 min − review time"),
-        ("Outcomes", "Replies / meetings", "Not tracked yet: sending isn't built"),
-        ("Cost", "Total", _money(data.get("cost"))),
-        ("", "Per lead", _money(_num(data.get("leadgen_cost")) / leads) if leads else "—"),
-        ("", "Per approved or edited draft", _money(_num(data.get("outreach_cost")) / good) if good else "—"),
+    edit_size = f"{_num(data.get('edit_size')):.0%} avg edit" if data.get("edit_size") is not None else "no edits"
+    decide = f"{_num(median):.0f} s median decision" if median is not None else "no decisions"
+    per_lead = f"{_money(_num(data.get('leadgen_cost')) / leads, unit=True)} per lead" if leads else "— per lead"
+    per_draft = f"{_money(_num(data.get('outreach_cost')) / good, unit=True)} per good draft" if good else "— per good draft"
+    # One row per pillar keeps the table short enough that Slack shows it whole (it previews longer
+    # tables behind "Open full table") and the values sit right next to their names.
+    pillars = [
+        ("Volume", f"{data.get('leadgen_runs', 0)} leadgen runs · {int(leads)} leads · "
+                   f"{data.get('batches', 0)} outreach batches · {data.get('written', 0)} drafts"),
+        ("Usage", f"{data.get('requests', 0)} requests · {data.get('active_reps', 0)} reps ({usage})"),
+        ("Quality", f"{_pct(data.get('approved'), reviewed)} approved · {_pct(data.get('edited'), reviewed)} edited · "
+                    f"{_pct(data.get('skipped'), reviewed)} skipped (of {int(reviewed)} reviewed) · {edit_size} · "
+                    f"{decide}"),
+        ("Review", f"{data.get('unreviewed', 0)} approved without review · {data.get('revised', 0)} reopened "
+                   f"with Back · {data.get('discarded', 0)} draft{'' if data.get('discarded') == 1 else 's'} discarded"),
+        ("Time saved", f"{_hours(max(saved, 0))} ({int(leads)} leads + {int(decided)} drafts × 5 min, "
+                       "minus review time)"),
+        ("Outcomes", "Not tracked yet: sending isn't built"),
+        ("Cost", f"{_money(data.get('cost'))} total · {per_lead} · {per_draft}"),
     ]
     main = [{"type": "header", "text": {"type": "plain_text", "text": title}},
-            {"type": "table", "rows": [[_cell(h) for h in ("Pillar", "Metric", "Value")]]
-             + [[_cell(p), _cell(m), _cell(v)] for p, m, v in _fill_pillars(metrics)],
-             "column_settings": [{"align": "left"}, {"align": "left"}, {"align": "right", "is_wrapped": True}]}]
+            {"type": "table", "rows": [[_cell(h) for h in ("Pillar", "This period")]]
+             + [[_cell(name), _cell(value)] for name, value in pillars],
+             "column_settings": [{"align": "left"}, {"align": "left", "is_wrapped": True}]}]
     learning = [{"type": "section", "text": {"type": "mrkdwn", "text": (
         f"*Learning by style version* · {data.get('learned_versions', 0)} learned this period\n"
         "Edits should get rarer and smaller as the notes learn.")}}]
     rows = [[_cell(h) for h in ("Rep", "Style", "Reviewed", "Edited", "Edit rate", "Avg edit size")]]
-    for row in data.get("learning", [])[:98]:
+    for row in _latest_versions(data.get("learning", []), per_rep=4):
         size = row.get("edit_size")
         rows.append([_cell(row["rep"]), _cell(f"v{row['version']}"), _cell(row["reviewed"]), _cell(row["edited"]),
                      _cell(_pct(row["edited"], row["reviewed"])), _cell(f"{_num(size):.0%}" if size is not None else "—")])
