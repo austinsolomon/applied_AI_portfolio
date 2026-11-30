@@ -305,3 +305,10 @@ async def unreviewed_count(run_id: int) -> int:
     row = await _row("""select count(*) as n from drafts where run_id = %s and decision = 'approved'
                         and shown_at is null""", [run_id])
     return row["n"] if row else 0
+
+
+async def thread_rep(channel: str, thread_ts: str) -> str | None:
+    """The rep of the latest request in a Slack thread, so replies in it keep acting for that rep."""
+    row = await _row("select rep from runs where channel = %s and thread_ts = %s order by id desc limit 1",
+                     [channel, thread_ts])
+    return row["rep"] if row else None

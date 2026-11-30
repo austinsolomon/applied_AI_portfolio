@@ -240,12 +240,17 @@ async def slack_events(request: Request, background: BackgroundTasks):
         background.add_task(post_to_slack, channel, thread_ts, "Sorry, you're not on this agent's allow list.")
         return Response(status_code=200)
 
+    explicit = bool(PERSONA_PREFIX.match(prompt)) and is_admin(event.get("user", ""))
     acting_as, prompt = split_persona(prompt, event.get("user", ""))
+    # A reply in a thread keeps the thread's rep: "repB find golf coaches…" then "only exa" is still
+    # repB. A name at the start of the reply switches it.
+    replying = bool(event.get("thread_ts")) and event.get("thread_ts") != event.get("ts")
+    if replying and not explicit and is_admin(event.get("user", "")):
+        acting_as = await repo.thread_rep(channel, thread_ts) or acting_as
     if not prompt:
         background.add_task(post_to_slack, channel, thread_ts, f"Acting as {acting_as}. What should I do?")
         return Response(status_code=200)
     # A reply inside an existing thread gets the thread's history; a new message starts fresh.
-    in_thread = bool(event.get("thread_ts")) and event.get("thread_ts") != event.get("ts")
-    background.add_task(handle_message, prompt, channel, thread_ts, acting_as, event["ts"] if in_thread else None,
+    background.add_task(handle_message, prompt, channel, thread_ts, acting_as, event["ts"] if replying else None,
                         event.get("user"))
     return Response(status_code=200)
