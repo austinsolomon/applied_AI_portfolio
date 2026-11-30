@@ -232,6 +232,9 @@ Origin: spec items 1.5–1.6, 9, 10.6, 10.11–10.13.
 
 ## 10. Graph 2: outreach and style memory
 
+Agreed design: [`gtm_agent_graphs/outreach/DESIGN.md`](../../gtm_agent_graphs/outreach/DESIGN.md).
+Phased build plan: [`outreach_graph_build_plan.md`](outreach_graph_build_plan.md).
+
 - **Before:** The rep writes every outreach email by hand from the lead list.
 - **After:** The agent drafts emails in *that rep's* voice and posts them as Slack cards with
   **Send / Edit / Cancel**. When a rep edits a draft, the agent learns from the change, so later
