@@ -1,6 +1,6 @@
-# Implementation plan: outreach drafting + learning loop
+# Build plan: outreach graph (drafting + learning loop)
 
-How [DESIGN.md](DESIGN.md) gets built: 5 phases, about 9 pull requests, each testable in Slack
+How the [outreach design](../../gtm_agent_graphs/outreach/DESIGN.md) gets built: 5 phases, about 9 pull requests, each testable in Slack
 before the next starts. Prerequisite: simulated reps (`@gtm-agent repA …`), PR #73.
 
 ```

@@ -1,7 +1,7 @@
 # Graph 2: Outreach (LangGraph)
 
 Not built yet. The agreed design is in [DESIGN.md](DESIGN.md); the phased build plan is in
-[IMPLEMENTATION.md](IMPLEMENTATION.md).
+[gtm_agent/future_work/outreach_graph_build_plan.md](../../gtm_agent/future_work/outreach_graph_build_plan.md).
 
 Turns a leadgen table into one email draft per lead (leads with an email only), written in the
 rep's own style and personalized from each lead's homepage. The rep reviews one card at a time in
