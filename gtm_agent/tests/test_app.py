@@ -32,6 +32,6 @@ def test_only_slack_and_health_are_served():
     import app
 
     client = TestClient(app.app)
-    assert client.get("/health").json() == {"ok": True}
+    assert client.get("/health").json() == {"ok": True, "database": False}
     assert client.post("/slack/events", content=b"{}").status_code == 401
     assert client.get("/docs").status_code == 404

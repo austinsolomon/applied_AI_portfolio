@@ -9,9 +9,12 @@ reach it, and the Slack route rejects any request without Slack's signature.
 
 Run (Cloud Run does this from the Dockerfile): python app.py
 Needs: ANTHROPIC_API_KEY, SLACK_SIGNING_SECRET, SLACK_BOT_TOKEN (and APIFY_API_KEY for its tool).
+Optional: DATABASE_URL. When set, startup applies the migrations and opens the database pool
+(db/pool.py); when not, the bot runs without saving anything.
 """
 
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
@@ -26,15 +29,25 @@ from slack_events import router as slack_router
 PORT = int(os.environ.get("PORT", "8080"))
 HOST = os.environ.get("HOST", "127.0.0.1")
 
+from db import pool
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await pool.open_pool()
+    yield
+    await pool.close_pool()
+
+
 # docs_url/redoc_url/openapi_url=None: no automatic API pages, so Slack and /health are the only routes.
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 app.include_router(slack_router)
 
 
 @app.get("/health")
 async def health():
-    """Liveness check: returns ok if the server is up."""
-    return {"ok": True}
+    """Liveness check: returns ok if the server is up, and whether the database is connected."""
+    return {"ok": True, "database": pool.ready()}
 
 
 if __name__ == "__main__":
