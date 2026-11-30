@@ -34,7 +34,8 @@ MAX_MESSAGE_CHARS = 2_000
 
 MENTION = re.compile(r"<@[A-Z0-9]+>\s*")
 # Our own acknowledgement carries no information, so it's left out of the history.
-ACK = re.compile(r"^I'm on it\.\.\.running( \(as \w+\))?$")
+# Matches the current "I'm on it..." and the older "I'm on it...running", with or without "(as repA)".
+ACK = re.compile(r"^I'm on it\.\.\.(running)?( \(as \w+\))?$")
 
 
 async def fetch_replies(channel: str, thread_ts: str) -> list[dict]:

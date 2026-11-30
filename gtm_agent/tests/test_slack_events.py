@@ -67,7 +67,7 @@ def test_mention_runs_the_agent_and_replies_in_the_thread(client):
     assert response.status_code == 200
     assert client.calls["prompts"] == ["what does this project do?"]
     assert client.calls["posts"] == [
-        ("C1", "111.222", "I'm on it...running"),
+        ("C1", "111.222", "I'm on it..."),
         ("C1", "111.222", "It is a coding agent harness."),
     ]
 
@@ -189,7 +189,7 @@ def test_persona_word_is_stripped_and_set_for_the_run(client, monkeypatch):
     body = mention("<@U0BOT> repA find dentists in Denver")
     client.post("/slack/events", content=body, headers=signed_headers(body))
     assert seen == [("find dentists in Denver", "repA")]
-    assert client.calls["posts"][0] == ("C1", "111.222", "I'm on it...running (as repA)")
+    assert client.calls["posts"][0] == ("C1", "111.222", "I'm on it... (as repA)")
 
 
 def test_no_persona_word_means_admin(client, monkeypatch):
@@ -204,7 +204,7 @@ def test_no_persona_word_means_admin(client, monkeypatch):
     monkeypatch.setattr(slack_events, "run_agent", fake_run)
     body = mention("<@U0BOT> find dentists in Denver", event_id="Ev9")
     client.post("/slack/events", content=body, headers=signed_headers(body))
-    assert seen == ["admin"] and client.calls["posts"][0][2] == "I'm on it...running"
+    assert seen == ["admin"] and client.calls["posts"][0][2] == "I'm on it..."
 
 
 def test_persona_word_alone_asks_what_to_do(client):

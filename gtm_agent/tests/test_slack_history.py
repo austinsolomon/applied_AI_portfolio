@@ -20,9 +20,11 @@ def test_history_is_labeled_oldest_first_and_skips_acks_and_the_current_message(
     ]
 
 
-def test_persona_acks_are_skipped_too():
-    messages = [{"ts": "1.0", "bot_id": "B", "text": "I'm on it...running (as repA)"}]
-    assert format_history(messages, current_ts="2.0") == ""
+def test_old_and_new_acks_are_skipped():
+    messages = [{"ts": "1.0", "bot_id": "B", "text": "I'm on it...running (as repA)"},
+                {"ts": "2.0", "bot_id": "B", "text": "I'm on it..."},
+                {"ts": "3.0", "bot_id": "B", "text": "I'm on it... (as repB)"}]
+    assert format_history(messages, current_ts="9.0") == ""
 
 
 def test_history_is_capped_by_message_count_and_characters(monkeypatch):

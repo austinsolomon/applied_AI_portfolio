@@ -178,7 +178,7 @@ async def handle_message(prompt: str, channel: str, thread_ts: str, acting_as: s
     message_ts is set when the message is a reply inside an existing thread: the agent then also
     gets the thread's earlier messages (slack_history.py), so follow-ups can refer back.
     """
-    await post_to_slack(channel, thread_ts, "I'm on it...running" + ("" if acting_as == "admin" else f" (as {acting_as})"))
+    await post_to_slack(channel, thread_ts, "I'm on it..." + ("" if acting_as == "admin" else f" (as {acting_as})"))
     if message_ts:
         prompt = await thread_prompt(prompt, channel, thread_ts, message_ts)
     # Tools that hand off to a graph (gtm_tools.leadgen) read these to know where to post and for whom.
