@@ -1,12 +1,13 @@
 # Build plan: outreach graph (drafting + learning loop)
 
-How the [outreach design](../../gtm_agent_graphs/outreach/DESIGN.md) gets built: 5 phases, about 9 pull requests, each testable in Slack
+How the [outreach design](../../gtm_agent_graphs/outreach/DESIGN.md) gets built: 6 phases, about 11 pull requests, each testable in Slack
 before the next starts. Prerequisite: simulated reps (`@gtm-agent repA …`), PR #73.
 
 ```
 Phase 1  Foundation
- 1a  Cloud SQL + schema + migrations
- 1b  record agent runs + leadgen runs
+ 1a  thread memory (Slack history → agent)
+ 1b  Cloud SQL + schema + migrations
+ 1c  record runs + leads
          │
 Phase 2  Style notes
  2a  /slack/interactions + Slack API helpers
@@ -22,21 +23,25 @@ Phase 4  Learning + scorecard
          │
 Phase 5  Hardening
  5   Cloud Tasks for runs and clicks
+         │
+Phase 6  LangSmith
+ 6   tracing for agent + both graphs, evals
 ```
 
 ## What you do, by phase
 
 | Phase | You |
 |---|---|
-| 1a | Run `one_time_setup/gcp/cloud_sql_setup.sh`; merge |
-| 1b | Add `LANGSMITH_API_KEY` to Secret Manager (and grant the bot read access) |
-| 1b | Merge; run one leadgen request as repA; check 3 queries |
+| 1a | Add Slack scopes `channels:history`, `groups:history`; reinstall the app; merge |
+| 1b | Run `one_time_setup/gcp/cloud_sql_setup.sh`; merge |
+| 1c | Merge; run one leadgen request as repA; check 3 queries |
 | 2a | Turn on Interactivity in the Slack app; merge |
 | 2b | Merge; seed and change repA's notes |
 | 3a, 3b | Merge; swipe through a batch |
 | 4a | Merge; edit a draft and watch the next one change |
 | 4b | Run the scheduler setup line; merge; read the scorecard |
 | 5 | Merge |
+| 6 | Add `LANGSMITH_API_KEY` to Secret Manager (and grant the bot read access); merge |
 
 ---
 
@@ -44,7 +49,22 @@ Phase 5  Hardening
 
 Goal: a database every later phase writes to. Measurement starts from the first run.
 
-### 1a · Cloud SQL, schema, migrations
+### 1a · Thread memory
+
+Fixes: in a thread, "only exa, add another 5" fails today because every message starts the agent
+fresh. See DESIGN.md 5.4.
+
+| File | What |
+|---|---|
+| `gtm_agent/slack_history.py` (new) | `thread_context(channel, thread_ts, before_ts)`: `conversations.replies`, keeps the last ~30 messages / ~8,000 characters, labels each as "you" or "bot", uses a table's plain-text summary |
+| `gtm_agent/slack_events.py` | In a thread, prepend "Conversation so far: … New message: …" to the prompt; a message that starts a thread is unchanged |
+| `one_time_setup/slack/slack_app_manifest.yaml` | + `channels:history`, `groups:history` |
+| Tests | Fake Slack history: labels, ordering, the current message excluded, size cap, top-level message unchanged, Slack error → run continues without history |
+
+Test in Slack: in a leadgen thread, "only exa, add another 5" starts an Exa-only run for the same
+business type and city with 5 leads.
+
+### 1b · Cloud SQL, schema, migrations
 
 You run once: `one_time_setup/gcp/cloud_sql_setup.sh` (≈ $10/month).
 
@@ -63,12 +83,12 @@ You run once: `one_time_setup/gcp/cloud_sql_setup.sh` (≈ $10/month).
 
 Test: Cloud SQL Studio shows the 4 tables and 2 views.
 
-### 1b · Record every run
+### 1c · Record every run
 
 ```
 Slack message
   → runs row (job, rep, actor)
-  → agent works        (LangSmith trace, same run_id)
+  → agent works
      └ leadgen → same row gets leadgen columns + leads rows
   → runs row finished (status, tokens, cost)
 ```
@@ -76,7 +96,6 @@ Slack message
 | File | What |
 |---|---|
 | `gtm_agent/db/repo.py` (new) | `start_run`, `finish_run`, `save_leadgen_result` (counts, costs), `save_leads` |
-| LangSmith | `LANGSMITH_TRACING=true`, project `gtm-agent`, `LANGSMITH_API_KEY` from Secret Manager (deploy mounts it only if the secret exists); the agent run and the graphs traced with metadata `rep`, `job`, `run_id`; the trace id saved on `runs.langsmith_trace_id` |
 | `gtm_agent/request_context.py` | + `agent_run_id`, `job` (a handoff tool sets it; none = `question`) |
 | `gtm_agent/slack_events.py` | Start a `runs` row before the agent runs; finish it with status, tokens and the SDK's reported cost |
 | `gtm_agent/gtm_tools.py` | Leadgen handoff sets `job = leadgen` and passes a `save` function to the graph |
@@ -243,4 +262,16 @@ Test in Slack: edit card 2 to shorten the closing → card 3's draft has the sho
 |---|---|
 | Cloud Tasks queue + `/tasks/run_graph` | Graph runs and click handling survive restarts and retry, instead of in-process background tasks |
 | Retries and alerts | A failed task posts in the thread; repeated failures DM the admin |
-| LangSmith evaluations | Datasets built from edited and skipped drafts, rerun after prompt changes (tracing itself starts in phase 1b) |
+
+---
+
+## Phase 6 · LangSmith
+
+Added last, once the brain and both graphs work (DESIGN.md 7.4).
+
+| What | How |
+|---|---|
+| Tracing | `LANGSMITH_TRACING=true`, project `gtm-agent`, `LANGSMITH_API_KEY` from Secret Manager (deploy mounts it only if the secret exists); the agent run and both graphs traced with metadata `rep`, `job`, `run_id`; the trace id saved on `runs.langsmith_trace_id` |
+| Threads | The outreach run id is the LangGraph `thread_id`, so each batch is one LangSmith thread |
+| Evaluations | Datasets built from edited and skipped drafts; rerun after prompt changes to catch regressions |
+| Test | Each Slack request and each batch appears as a trace with its metadata; an evaluation runs after a prompt change |

@@ -175,7 +175,8 @@ record_decision
 
 - `wait_for_decision` uses LangGraph's `interrupt()`; the graph state is saved by LangGraph's
   Postgres checkpointer (section 8.3), so a card can wait for hours and survive restarts. The
-  outreach run's id is the LangGraph `thread_id`, so one batch = one thread in LangSmith.
+  outreach run's id is the LangGraph `thread_id`, so one batch = one thread in LangSmith once
+  tracing is added (phase 6).
 - `/slack/interactions` resumes the graph with `Command(resume={"action": …, "final": …})` through a
   Cloud Task, after answering Slack within 3 seconds.
 - The prefetch (section 4) runs `draft_next` for lead N+1 while the graph waits on lead N.
@@ -200,6 +201,41 @@ One Claude call per edited draft, structured output:
 | Change | "@gtm-agent make my emails shorter" or edit directly in a pop-up |
 | Lock | "@gtm-agent lock: always sign off with 'Best, A'" (goes into `locked_rules`) |
 | Undo | "@gtm-agent undo my last style change" (new version copying the previous one) |
+
+### 5.4 Thread memory (the brain remembers the thread)
+
+Problem today: every message starts the agent fresh. In a thread, "only exa, add another 5" fails
+because the agent never sees the earlier "massage therapists in Seattle, WA" request or the table.
+
+Fix: before each run in a thread, fetch the thread's earlier messages from Slack
+(`conversations.replies`) and give them to the agent ahead of the new message:
+
+```
+@gtm-agent only exa, add another 5   (in a thread)
+     │
+     ▼
+slack_events: thread_ts present
+ → conversations.replies (earlier messages)
+ → "Conversation so far:
+     you: great i want leads for massage
+          therapists in seattle washington
+     bot: Started a leadgen run … Seattle, WA
+     bot: 19 leads for … (table as text)
+    New message: only exa, add another 5"
+     │
+     ▼
+agent → leadgen("massage therapists",
+                "Seattle, WA", ["exa"], 5)
+```
+
+- Slack is the memory: it already stores every thread message, survives restarts, and is what the
+  user sees, so nothing new is stored. (The SDK's own session resume keeps transcripts on the
+  container's disk, which Cloud Run can replace or scale out at any time.)
+- Bounded: the last ~30 messages, about 8,000 characters; long bot tables are kept as their
+  plain-text summary.
+- Bot messages are labeled as the bot's, so the agent can tell its earlier answers from the user's.
+- Needs Slack scopes `channels:history` and `groups:history` (already has `im:history`); the app
+  is reinstalled once.
 
 ## 6. Back
 
@@ -307,9 +343,9 @@ The scorecard shows the draft count next to each figure, because two reps produc
 samples. Later, with more volume, an A/B check (occasionally drafting with the previous version)
 can prove the effect rather than show a trend.
 
-### 7.4 LangSmith: quality of agent decisions over time
+### 7.4 LangSmith: quality of agent decisions over time (phase 6)
 
-The database answers "did the outcome get better?" (volume, usage, quality, time, cost per rep and
+Added last, once the brain and both graphs (leadgen + outreach) work. The database answers "did the outcome get better?" (volume, usage, quality, time, cost per rep and
 job). LangSmith answers "did the agent decide well?" by recording every step as a trace:
 
 | Question | LangSmith shows |
@@ -346,7 +382,7 @@ runs ──< leads
 
 | Table | Columns |
 |---|---|
-| `runs` | One row per Slack request or graph run. `id`, `job` (leadgen / outreach / style / question), `rep` (admin / repA / repB), `actor_slack_user_id`, `channel`, `thread_ts`, `status`, `started_at`, `finished_at`, `cost_usd`, `tokens_in`, `tokens_out`, `baseline_minutes`, `langsmith_trace_id`. **Leadgen:** `keyword`, `location`, `sources`, `apify_count`, `exa_count`, `merged_count`, `cost_apify_usd`, `cost_exa_usd`. **Outreach:** `parent_run_id`, `card_ts`, `total_drafts`, `skipped_no_email`, `discarded_drafts` |
+| `runs` | One row per Slack request or graph run. `id`, `job` (leadgen / outreach / style / question), `rep` (admin / repA / repB), `actor_slack_user_id`, `channel`, `thread_ts`, `status`, `started_at`, `finished_at`, `cost_usd`, `tokens_in`, `tokens_out`, `baseline_minutes`, `langsmith_trace_id` (filled from phase 6). **Leadgen:** `keyword`, `location`, `sources`, `apify_count`, `exa_count`, `merged_count`, `cost_apify_usd`, `cost_exa_usd`. **Outreach:** `parent_run_id`, `card_ts`, `total_drafts`, `skipped_no_email`, `discarded_drafts` |
 | `leads` | The rows a leads table showed. `id`, `run_id`, `position`, `source`, `name`, `website`, `email`, `phone`, `address` |
 | `drafts` | One per lead in an outreach run. `id`, `run_id`, `lead_id`, `position`, `style_version`, `site_detail`, `subject`, `first_body`, `final_subject`, `final_body`, `decision` (approved / edited / skipped / null = waiting), `revised`, `edit_distance`, `shown_at`, `decided_at`, `cost_usd` |
 | `style_notes` | Every version per rep. `id`, `rep`, `version`, `notes`, `locked_rules`, `source` (seed / manual / learned / undo), `reason`, `learned_from_draft_id`, `superseded`, `cost_usd`, `created_at` |
@@ -386,14 +422,18 @@ checkpoint tables are only for resuming.
 
 | Phase | Builds | Test in Slack |
 |---|---|---|
-| 1 · Foundation | Cloud SQL, migrations for the 4 tables, rep list and baseline settings, every request saved to `runs`, leadgen saving `leads`; LangSmith tracing with `rep` / `job` / `run_id` metadata | A leadgen run creates rows with cost; its trace appears in LangSmith |
+| 1 · Foundation | **1a** thread memory (Slack thread history given to the agent); **1b** Cloud SQL and migrations for the 4 tables, rep list and baseline settings; **1c** every request saved to `runs`, leadgen saving `leads` | "only exa, add another 5" works in a thread; a leadgen run creates rows with cost |
 | 2 · Style notes | `/slack/interactions`; seed, show, change, lock, undo; `style_notes` versions | "show my style notes", "make my emails shorter" |
-| 3 · Outreach graph + card | [Draft outreach], homepage read, drafts, one-card flow with Back / Approve / Edit / Skip, prefetch, checkpointer | Swipe through a batch; decisions recorded; one LangSmith thread per batch |
+| 3 · Outreach graph + card | [Draft outreach], homepage read, drafts, one-card flow with Back / Approve / Edit / Skip, prefetch, checkpointer | Swipe through a batch; decisions recorded |
 | 4 · Learning + scorecard | `learn_style` after each edit, Back undo, weekly admin scorecard with learning-by-version | Edit a draft → next draft reflects it; scorecard DM |
 | 5 · Hardening | Cloud Tasks for graph runs and clicks, retries, alerts | Force a redeploy mid-batch; nothing lost |
+| 6 · LangSmith | Tracing for the agent and both graphs (metadata `rep`, `job`, `run_id`; trace id on `runs`); evaluation datasets from edited and skipped drafts | Each request and batch appears as a trace; an eval runs after a prompt change |
 
-## 11. Needed before phase 1
+## 11. Needed from you, by phase
 
-- Cloud SQL instance (≈ $10/month) and its connection secret.
-- A LangSmith API key in Secret Manager (`LANGSMITH_API_KEY`).
+- Phase 1a: add Slack scopes `channels:history`, `groups:history` and reinstall the app.
+- Phase 1b: Cloud SQL instance (≈ $10/month) and its connection secret (setup script).
+- Phase 2: turn on Interactivity in the Slack app.
+- Phases 4–5: Cloud Scheduler job and Cloud Tasks queue (setup script).
+- Phase 6: a LangSmith API key in Secret Manager (`LANGSMITH_API_KEY`).
 - repA's and repB's Slack user IDs only when they become real people (until then, simulated).
