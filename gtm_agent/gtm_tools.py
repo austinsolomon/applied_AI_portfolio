@@ -22,7 +22,7 @@ from pathlib import Path
 from claude_agent_sdk import tool
 from pydantic import BaseModel, Field
 
-from request_context import slack_thread
+from request_context import persona, slack_thread
 
 HERE = Path(__file__).resolve().parent
 for graphs_dir in (HERE / "gtm_agent_graphs", HERE.parent / "gtm_agent_graphs"):
@@ -125,12 +125,14 @@ def create_leadgen_tool(apify_client: Callable = default_apify_client, post: Cal
             "count": inp.count or 10,
             "channel": channel,
             "thread_ts": thread_ts,
+            "persona": persona.get(),
         }
         task = asyncio.create_task(run_leadgen(state, apify_client, post or default_post(), exa_post))
         _running.add(task)
         task.add_done_callback(_running.discard)
+        for_whom = "" if state["persona"] == "admin" else f" for {state['persona']}"
         return text_result(
-            f'Started a leadgen run: {", ".join(state["sources"])} for "{state["keyword"]}" in {state["location"]}, '
+            f'Started a leadgen run{for_whom}: {", ".join(state["sources"])} for "{state["keyword"]}" in {state["location"]}, '
             f'{state["count"]} per source. The results will be posted in this thread (usually 1-2 minutes).'
         )
 

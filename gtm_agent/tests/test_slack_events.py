@@ -153,3 +153,62 @@ def test_post_sends_blocks_without_link_previews_and_falls_back_to_text(monkeypa
     assert sent[0]["blocks"] == [{"type": "table", "rows": []}]
     assert sent[0]["unfurl_links"] is False and sent[0]["unfurl_media"] is False
     assert "blocks" not in sent[1] and sent[1]["text"] == "summary"
+
+
+# ---------- simulated reps: "@gtm-agent repA …" ----------
+
+@pytest.mark.parametrize("text, expected", [
+    ("find dentists in Denver", ("admin", "find dentists in Denver")),
+    ("repA find dentists in Denver", ("repA", "find dentists in Denver")),
+    ("RepB: draft outreach", ("repB", "draft outreach")),
+    ("admin, show my style notes", ("admin", "show my style notes")),
+    ("repA", ("repA", "")),
+    ("repairs shops in Denver", ("admin", "repairs shops in Denver")),  # "rep…" inside a word isn't a persona
+])
+def test_split_persona(monkeypatch, text, expected):
+    monkeypatch.delenv("ADMIN_SLACK_USER_IDS", raising=False)
+    assert slack_events.split_persona(text, "U123") == expected
+
+
+def test_only_admins_can_act_as_a_rep(monkeypatch):
+    monkeypatch.setenv("ADMIN_SLACK_USER_IDS", "UADMIN")
+    assert slack_events.split_persona("repA find dentists", "UADMIN") == ("repA", "find dentists")
+    assert slack_events.split_persona("repA find dentists", "U999") == ("admin", "repA find dentists")
+
+
+def test_persona_word_is_stripped_and_set_for_the_run(client, monkeypatch):
+    from request_context import persona
+
+    seen = []
+
+    async def fake_run(prompt):
+        seen.append((prompt, persona.get()))
+        return "done"
+
+    monkeypatch.setattr(slack_events, "run_agent", fake_run)
+    body = mention("<@U0BOT> repA find dentists in Denver")
+    client.post("/slack/events", content=body, headers=signed_headers(body))
+    assert seen == [("find dentists in Denver", "repA")]
+    assert client.calls["posts"][0] == ("C1", "111.222", "I'm on it...running (as repA)")
+
+
+def test_no_persona_word_means_admin(client, monkeypatch):
+    from request_context import persona
+
+    seen = []
+
+    async def fake_run(prompt):
+        seen.append(persona.get())
+        return "done"
+
+    monkeypatch.setattr(slack_events, "run_agent", fake_run)
+    body = mention("<@U0BOT> find dentists in Denver", event_id="Ev9")
+    client.post("/slack/events", content=body, headers=signed_headers(body))
+    assert seen == ["admin"] and client.calls["posts"][0][2] == "I'm on it...running"
+
+
+def test_persona_word_alone_asks_what_to_do(client):
+    body = mention("<@U0BOT> repB", event_id="Ev10")
+    client.post("/slack/events", content=body, headers=signed_headers(body))
+    assert client.calls["prompts"] == []
+    assert client.calls["posts"] == [("C1", "111.222", "Acting as repB. What should I do?")]

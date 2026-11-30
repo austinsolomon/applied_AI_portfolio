@@ -32,6 +32,23 @@ Nothing is emailed in this version. Approve records the decision; an email provi
 | Outcomes | Table created now, **left empty** until sending exists |
 | Weekly scorecard | Slack DM to the **admin only** |
 
+## 2a. Simulating reps (one-person team)
+
+Until repA and repB are real people, the admin acts as them by starting a message with their name:
+
+```
+@gtm-agent find dentists in Denver        → admin (default)
+@gtm-agent repA find dentists in Denver   → repA
+@gtm-agent repB draft outreach            → repB
+@gtm-agent admin show my style notes      → admin
+```
+
+- Per message: no name means admin. Button clicks belong to the run or batch that created the card,
+  so a repA batch stays repA.
+- Only admins can switch (`ADMIN_SLACK_USER_IDS`; empty means every allowed user is an admin).
+- Every row records both the rep the work counts for (`rep_id`) and who really typed or clicked
+  (`actor_slack_user_id`). Test reps have `is_test = true` so they can be filtered out later.
+
 ## 3. User experience
 
 Example: 20 leads sourced (10 Google Maps + 10 Exa) → 16 after dedupe → **9 with an email** get
@@ -267,14 +284,14 @@ time_baselines      outcomes ──> drafts, leads
 
 | Table | Columns |
 |---|---|
-| `reps` | `id`, `slack_user_id` (unique), `name`, `role` (admin / rep), `created_at` |
+| `reps` | `id`, `slack_user_id` (unique, nullable for simulated reps), `name` (admin / repA / repB), `role` (admin / rep), `is_test`, `created_at` |
 | `style_notes` | `id`, `rep_id`, `version` (unique per rep), `notes`, `locked_rules`, `source` (seed / manual / learned / undo), `reason`, `learned_from_draft_id` (unique, nullable), `superseded` (bool), `cost_usd`, `created_at` |
-| `agent_runs` | `id`, `rep_id`, `job` (leadgen / outreach / style / question), `channel`, `thread_ts`, `status`, `tokens_in`, `tokens_out`, `cost_usd`, `started_at`, `finished_at` |
+| `agent_runs` | `id`, `rep_id`, `actor_slack_user_id`, `job` (leadgen / outreach / style / question), `channel`, `thread_ts`, `status`, `tokens_in`, `tokens_out`, `cost_usd`, `started_at`, `finished_at` |
 | `leadgen_runs` | `id`, `agent_run_id`, `rep_id`, `keyword`, `location`, `sources`, `channel`, `thread_ts`, `apify_count`, `exa_count`, `merged_count`, `cost_apify_usd`, `cost_exa_usd`, `status`, `created_at`, `finished_at` |
 | `leads` | `id`, `run_id`, `position`, `source`, `name`, `website`, `email`, `phone`, `address`, `source_url` |
 | `outreach_batches` | `id`, `run_id`, `rep_id`, `card_ts`, `total`, `position`, `skipped_no_email`, `status` (active / done), `created_at`, `finished_at` |
 | `drafts` | `id`, `batch_id`, `lead_id`, `position`, `style_version_id`, `site_detail`, `subject`, `body`, `status` (drafting / ready / approved / edited / skipped / discarded), `tokens`, `cost_usd`, `created_at`, `decided_at` |
-| `draft_decisions` | `id`, `draft_id`, `rep_id`, `action` (approve / edit / skip), `final_subject`, `final_body`, `edit_distance`, `seconds_to_decide`, `superseded_by` (nullable), `created_at` |
+| `draft_decisions` | `id`, `draft_id`, `rep_id`, `actor_slack_user_id`, `action` (approve / edit / skip), `final_subject`, `final_body`, `edit_distance`, `seconds_to_decide`, `superseded_by` (nullable), `created_at` |
 | `time_baselines` | `id`, `job`, `manual_minutes`, `effective_from`, `note` (seeded: leadgen 5, outreach 5) |
 | `outcomes` | `id`, `draft_id`, `lead_id`, `kind` (replied / meeting_booked / …), `occurred_at`, `source` (empty until sending exists) |
 

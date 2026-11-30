@@ -24,7 +24,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse, Response
 
-from request_context import slack_thread
+from request_context import persona, slack_thread
 
 router = APIRouter()
 
@@ -41,6 +41,11 @@ _SEEN_TTL_SECONDS = 60 * 60
 MAX_REPLY_CHARS = 3_500
 
 MENTION = re.compile(r"<@[A-Z0-9]+>\s*")
+
+# Simulated reps for a one-person team: the admin starts a message with one of these words to act
+# as that rep ("@gtm-agent repA find dentists in Denver"). No word means admin.
+PERSONAS = ("admin", "repA", "repB")
+PERSONA_PREFIX = re.compile(r"^(admin|repa|repb)\b[\s:,.-]*", re.IGNORECASE)
 
 
 def verify_slack_signature(signing_secret: str, timestamp: str, body: bytes, signature: str, now: float | None = None) -> bool:
@@ -78,6 +83,24 @@ def allowed_user(user_id: str) -> bool:
     """Is this Slack user allowed to use the agent? Empty allow list means everyone."""
     allowed = {u.strip() for u in os.environ.get("ALLOWED_SLACK_USER_IDS", "").split(",") if u.strip()}
     return not allowed or user_id in allowed
+
+
+def is_admin(user_id: str) -> bool:
+    """ADMIN_SLACK_USER_IDS lists the admins; empty means every allowed user is an admin (one-person team)."""
+    admins = {u.strip() for u in os.environ.get("ADMIN_SLACK_USER_IDS", "").split(",") if u.strip()}
+    return not admins or user_id in admins
+
+
+def split_persona(prompt: str, user_id: str) -> tuple[str, str]:
+    """Read an optional leading "admin" / "repA" / "repB" and return (persona, rest of the prompt).
+
+    Only admins can act as someone else; for anyone else the word stays part of the prompt.
+    """
+    match = PERSONA_PREFIX.match(prompt)
+    if not match or not is_admin(user_id):
+        return "admin", prompt
+    chosen = next(p for p in PERSONAS if p.lower() == match.group(1).lower())
+    return chosen, prompt[match.end():].strip()
 
 
 def prompt_from_event(event: dict) -> str | None:
@@ -141,11 +164,12 @@ async def run_agent(prompt: str) -> str:
     return (final or "\n".join(texts)).strip() or "(no answer)"
 
 
-async def handle_message(prompt: str, channel: str, thread_ts: str) -> None:
+async def handle_message(prompt: str, channel: str, thread_ts: str, acting_as: str = "admin") -> None:
     """Background job: acknowledge in the thread, run the agent, post the answer."""
-    await post_to_slack(channel, thread_ts, "I'm on it...running")
-    # Tools that hand off to a graph (gtm_tools.leadgen) read this to know where to post.
+    await post_to_slack(channel, thread_ts, "I'm on it...running" + ("" if acting_as == "admin" else f" (as {acting_as})"))
+    # Tools that hand off to a graph (gtm_tools.leadgen) read these to know where to post and for whom.
     slack_thread.set((channel, thread_ts))
+    persona.set(acting_as)
     try:
         answer = await run_agent(prompt)
     except Exception as error:  # report any failure back to the person who asked
@@ -192,5 +216,9 @@ async def slack_events(request: Request, background: BackgroundTasks):
         background.add_task(post_to_slack, channel, thread_ts, "Sorry, you're not on this agent's allow list.")
         return Response(status_code=200)
 
-    background.add_task(handle_message, prompt, channel, thread_ts)
+    acting_as, prompt = split_persona(prompt, event.get("user", ""))
+    if not prompt:
+        background.add_task(post_to_slack, channel, thread_ts, f"Acting as {acting_as}. What should I do?")
+        return Response(status_code=200)
+    background.add_task(handle_message, prompt, channel, thread_ts, acting_as)
     return Response(status_code=200)
