@@ -25,6 +25,7 @@ from fastapi import FastAPI
 import agent  # noqa: F401
 from slack_events import router as slack_router
 from slack_interactions import router as interactions_router
+import style  # noqa: F401  registers the style card's buttons and pop-ups
 
 # Cloud Run sets PORT (8080) and needs the server on all interfaces (HOST=0.0.0.0, set in the
 # Dockerfile). The defaults keep a local run private to your machine.

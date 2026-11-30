@@ -242,12 +242,6 @@ async def slack_events(request: Request, background: BackgroundTasks):
     if not prompt:
         background.add_task(post_to_slack, channel, thread_ts, f"Acting as {acting_as}. What should I do?")
         return Response(status_code=200)
-    # Admin diagnostic: "@gtm-agent admin interactions test" posts two buttons (no agent run).
-    if prompt.strip().lower() == "interactions test" and is_admin(event.get("user", "")):
-        from slack_interactions import test_blocks  # imported here: slack_interactions imports this module
-
-        background.add_task(post_to_slack, channel, thread_ts, "Interactions test", test_blocks())
-        return Response(status_code=200)
     # A reply inside an existing thread gets the thread's history; a new message starts fresh.
     in_thread = bool(event.get("thread_ts")) and event.get("thread_ts") != event.get("ts")
     background.add_task(handle_message, prompt, channel, thread_ts, acting_as, event["ts"] if in_thread else None,

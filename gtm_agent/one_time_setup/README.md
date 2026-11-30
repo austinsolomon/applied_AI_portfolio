@@ -162,8 +162,8 @@ Cards with buttons (style notes, outreach drafts) need Slack's Interactivity:
 1. api.slack.com/apps → GTM Agent → **Interactivity & Shortcuts** → turn **On**.
 2. Request URL: `<service URL>/slack/interactions` (the service URL from `gcloud run services describe gtm-agent --region us-central1 --format='value(status.url)'`).
 3. **Save Changes**.
-4. Check it: in Slack, `@gtm-agent admin interactions test` posts two buttons. **Click me** rewrites
-   the message; **Open a pop-up** opens a form whose text is echoed in the thread.
+4. Check it with the real flow: `@gtm-agent repA show my style notes` posts a card with buttons;
+   **Describe** opens a pop-up, and saving it posts repA's first style notes.
 
 ## Automatic deploys from GitHub (after the first manual deploy)
 

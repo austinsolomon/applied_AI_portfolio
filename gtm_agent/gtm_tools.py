@@ -148,3 +148,61 @@ def create_leadgen_tool(apify_client: Callable = default_apify_client, post: Cal
         )
 
     return tool("leadgen", LEADGEN_DESCRIPTION, LeadgenInput.model_json_schema())(leadgen)
+
+
+# ---------- style notes ----------
+
+STYLE_ACTIONS = ("show", "seed", "change", "lock", "undo")
+
+
+class StyleInput(BaseModel):
+    action: str = Field(description="show | seed | change | lock | undo")
+    text: str | None = Field(
+        default=None,
+        description="seed: the rep's description of their style, or emails they pasted. change: what to change, "
+                    "in their words. lock: the rule to lock. Leave out for show and undo.")
+    source: str | None = Field(default=None, description='seed only: "describe" (default), "emails" or "template".')
+
+
+STYLE_DESCRIPTION = """Show or update the rep's email style notes (the versioned instructions outreach drafts are written from).
+WHEN TO USE: anything about style notes or how the rep's emails should sound: "show my style
+  notes" (show), "here's how I write: …" or pasted emails (seed), "make my emails shorter" (change),
+  "lock: always sign off with 'Best, A'" (lock), "undo my last style change" (undo).
+DO NOT: write or rewrite the notes yourself, or repeat them in your answer.
+RETURNS: once done. It posts the notes card (with Edit / Undo buttons) in this thread itself, so
+  reply with one short line, or nothing more than the result it returns."""
+
+
+def create_style_tool(post: Callable | None = None):
+    """Build the style notes handoff. post is swapped for a fake in tests."""
+    import style
+
+    async def style_tool(args: dict) -> dict:
+        inp = StyleInput.model_validate(args)
+        thread = slack_thread.get()
+        if thread is None:
+            return text_result("Style notes can only be used from Slack.")
+        if inp.action not in STYLE_ACTIONS:
+            return text_result(f"Unknown action {inp.action!r}; use one of: {', '.join(STYLE_ACTIONS)}.")
+        rep, text = persona.get(), (inp.text or "").strip()
+        await repo.mark_style(run_id.get())
+        try:
+            if inp.action == "show":
+                version = await style.current(rep)
+            elif inp.action == "seed":
+                version = await style.seed(rep, inp.source or "describe", text)
+            elif inp.action == "change":
+                version = await style.change(rep, text)
+            elif inp.action == "lock":
+                version = await style.lock(rep, text)
+            else:
+                version = await style.undo(rep)
+        except style.StyleError as error:
+            return text_result(str(error))
+        if version and version.get("cost_usd"):
+            await repo.mark_style(run_id.get(), version["cost_usd"])
+        text_line, blocks = style.card(rep, version)
+        await (post or default_post())(*thread, text_line, blocks)
+        return text_result(f"Posted in the thread: {text_line}")
+
+    return tool("style", STYLE_DESCRIPTION, StyleInput.model_json_schema())(style_tool)
