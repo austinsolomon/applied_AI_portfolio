@@ -47,9 +47,12 @@ fi
 echo "3/6 Creating database ${DATABASE} and user ${DB_USER}…"
 gcloud sql databases describe "$DATABASE" --instance="$INSTANCE" >/dev/null 2>&1 ||
   gcloud sql databases create "$DATABASE" --instance="$INSTANCE"
-# Letters and digits only, so the password is safe inside a URL.
-password=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 32)
-if gcloud sql users list --instance="$INSTANCE" --format='value(name)' | grep -qx "$DB_USER"; then
+# Letters and digits only (hex), so the password is safe inside a URL. (Not `tr </dev/urandom |
+# head`: with pipefail, `tr` dies of SIGPIPE when `head` stops reading, which silently ended
+# the script here on macOS.)
+password=$(openssl rand -hex 24)
+users=$(gcloud sql users list --instance="$INSTANCE" --format='value(name)')
+if grep -qx "$DB_USER" <<<"$users"; then
   gcloud sql users set-password "$DB_USER" --instance="$INSTANCE" --password="$password" >/dev/null
 else
   gcloud sql users create "$DB_USER" --instance="$INSTANCE" --password="$password" >/dev/null
