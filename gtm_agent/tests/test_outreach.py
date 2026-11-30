@@ -186,7 +186,8 @@ def test_no_style_notes_asks_the_rep_to_seed_first(db):
         return run
 
     run = scenario(flow)
-    assert slack.cards == [] and "has no style notes yet" in slack.posts[0]
+    assert slack.cards[0][0].startswith("⏳ Starting outreach for repA")  # acknowledged at once
+    assert "has no style notes yet" in slack.cards[-1][1][0]["text"]["text"]  # …then the seed prompt
     assert db.execute("select status from runs where id = %s", [run]).fetchone() == ("succeeded",)
 
 
@@ -206,10 +207,11 @@ def test_card_layout_back_hidden_on_the_first_card():
     draft = {"id": 7, "style_version": 4, "subject": "Hi", "first_body": "Body", "site_detail": "sports focus"}
     lead = {"name": "Dreamscape", "website": "https://dreamscape.example", "email": "hi@d.example"}
     _, first = card_blocks(3, "repA", draft, lead, 1, 9)
-    assert [b["action_id"] for b in first[-1]["elements"]] == ["outreach_approve", "outreach_edit", "outreach_skip"]
+    assert [b["action_id"] for b in first[-1]["elements"]] == [
+        "outreach_approve", "outreach_edit", "outreach_skip", "outreach_approve_all"]
     _, third = card_blocks(3, "repA", draft, lead, 3, 9, previous={"decision": "edited"})
     assert [b["action_id"] for b in third[-1]["elements"]] == [
-        "outreach_back", "outreach_approve", "outreach_edit", "outreach_skip"]
+        "outreach_back", "outreach_approve", "outreach_edit", "outreach_skip", "outreach_approve_all"]
     assert third[-1]["elements"][1]["style"] == "primary"
     assert "Lead 2 · edited ✓" in third[0]["elements"][0]["text"]
     assert json.loads(third[-1]["elements"][0]["value"]) == {"run_id": 3, "draft_id": 7}
@@ -227,3 +229,64 @@ def test_draft_outreach_button_only_for_saved_runs_with_emails():
 def test_edit_distance():
     assert edit_distance("same", "same") == 0
     assert 0 < edit_distance("Hi there, long draft.", "Hi, short.") < 1
+
+
+@needs_db
+def test_a_second_click_on_draft_outreach_does_not_start_a_second_batch(db):
+    slack = FakeSlack()
+
+    async def flow():
+        deps = fake_deps(slack)
+        parent = await leadgen_run()
+        first = await outreach_runner.start(parent, "repA", "U1", "C1", "100.0", deps=deps)
+        second = await outreach_runner.start(parent, "repA", "U1", "C1", "100.0", deps=deps)
+        return first, second
+
+    first, second = scenario(flow)
+    assert first is not None and second is None
+    assert "already has a draft card open" in slack.posts[-1]
+
+
+@needs_db
+def test_approve_all_drafts_and_approves_the_rest_without_review(db):
+    slack = FakeSlack()
+
+    async def flow():
+        deps = fake_deps(slack)
+        run = await outreach_runner.start(await leadgen_run(), "repA", "U1", "C1", "100.0", deps=deps)
+        await click(run, "skip", deps)
+        await click(run, "approve_all", deps)  # card 2 approved, card 3 written and approved unseen
+        return run
+
+    run = scenario(flow)
+    assert slack.cards[-1][0] == ("Done for repA: 2 approved · 0 edited · 1 skipped of 3 drafts\n"
+                                  "1 approved with Approve all, without review\n1 lead had no email")
+    drafts = db.execute("select position, decision, shown_at is not null from drafts where run_id = %s "
+                        "order by position", [run]).fetchall()
+    assert drafts == [(0, "skipped", True), (1, "approved", True), (2, "approved", False)]
+
+
+def test_approve_all_asks_to_confirm_and_is_hidden_on_the_last_card():
+    draft = {"id": 7, "style_version": 4, "subject": "Hi", "first_body": "Body"}
+    lead = {"name": "D", "website": None, "email": "d@x.example"}
+    _, middle = card_blocks(3, "repA", draft, lead, 3, 9)
+    rest = middle[-1]["elements"][-1]
+    assert rest["action_id"] == "outreach_approve_all" and rest["text"]["text"] == "Approve all (7)"
+    assert "remaining 6" in rest["confirm"]["text"]["text"]
+    _, last = card_blocks(3, "repA", draft, lead, 9, 9)
+    assert "outreach_approve_all" not in json.dumps(last)
+
+
+@needs_db
+def test_saving_the_edit_pop_up_unchanged_counts_as_an_approval(db):
+    slack = FakeSlack()
+
+    async def flow():
+        deps = fake_deps(slack)
+        run = await outreach_runner.start(await leadgen_run(), "repA", "U1", "C1", "100.0", deps=deps)
+        await click(run, "edit", deps, subject="Hello 1", body="Hi there, draft 1.\n\nBest, A\n")
+        return run
+
+    run = scenario(flow)
+    assert db.execute("select decision from drafts where run_id = %s and position = 0", [run]).fetchone() == ("approved",)
+    assert db.execute("select count(*) from style_notes where source = 'learned'").fetchone() == (0,)

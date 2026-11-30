@@ -292,3 +292,16 @@ async def learned_count(run_id: int) -> int:
 
 async def draft_by_id(draft_id: int) -> dict | None:
     return await _row(f"select {DRAFT_COLUMNS} from drafts where id = %s", [draft_id])
+
+
+async def open_outreach(parent_run_id: int, rep: str) -> bool:
+    """Is a batch for these leads and this rep still waiting on its cards?"""
+    return await _row("""select 1 as open from runs where job = 'outreach' and parent_run_id = %s and rep = %s
+                         and status = 'running' and card_ts is not null limit 1""", [parent_run_id, rep]) is not None
+
+
+async def unreviewed_count(run_id: int) -> int:
+    """Drafts approved by "Approve all": decided but never shown on a card."""
+    row = await _row("""select count(*) as n from drafts where run_id = %s and decision = 'approved'
+                        and shown_at is null""", [run_id])
+    return row["n"] if row else 0

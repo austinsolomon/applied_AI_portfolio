@@ -6,7 +6,8 @@
     Detail: deep-tissue and sports massage focus
     Subject: …
     Body …
-    [← Back] [Approve] [Edit] [Skip]      (Back hidden on draft 1)
+    [← Back] [Approve] [Edit] [Skip] [Approve all (7)]
+    (Back hidden on draft 1; Approve all asks to confirm and is hidden on the last draft)
 
 Button values carry the run and draft IDs, so a click on an old card is recognized and ignored.
 """
@@ -48,6 +49,15 @@ def card_blocks(run_id: int, rep: str, draft: dict, lead: dict, number: int, tot
     buttons = [] if number == 1 or draft.get("decision") else [_button("outreach_back", "← Back", value)]
     buttons += [_button("outreach_approve", "Approve", value, primary=True), _button("outreach_edit", "Edit", value),
                 _button("outreach_skip", "Skip", value)]
+    left = total - number
+    if left > 0:
+        rest = _button("outreach_approve_all", f"Approve all ({left + 1})", value)
+        rest["confirm"] = {"title": {"type": "plain_text", "text": "Approve all?"},
+                           "text": {"type": "plain_text", "text": f"Approve this draft and write and approve the "
+                                    f"remaining {left} with the current style notes, without reviewing them."},
+                           "confirm": {"type": "plain_text", "text": "Approve all"},
+                           "deny": {"type": "plain_text", "text": "Cancel"}}
+        buttons.append(rest)
     blocks.append({"type": "actions", "elements": buttons})
     return header, blocks
 
@@ -59,10 +69,12 @@ def working_blocks(blocks: list[dict], note: str) -> list[dict]:
 
 
 def summary_text(rep: str, counts: dict, total: int, no_email: int, style_from: int, style_to: int,
-                 learned: int) -> str:
+                 learned: int, unreviewed: int = 0) -> str:
     parts = [f"{counts.get('approved', 0)} approved", f"{counts.get('edited', 0)} edited",
              f"{counts.get('skipped', 0)} skipped"]
     text = f"Done for {rep}: " + " · ".join(parts) + f" of {total} drafts"
+    if unreviewed:
+        text += f"\n{unreviewed} approved with Approve all, without review"
     if no_email:
         text += f"\n{no_email} lead{'s' if no_email != 1 else ''} had no email"
     if style_to != style_from:
