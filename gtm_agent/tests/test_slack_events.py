@@ -288,3 +288,21 @@ def test_a_failed_run_is_recorded_as_failed(client, monkeypatch):
     client.post("/slack/events", content=body, headers=signed_headers(body))
     assert finished == [(8, "failed")]
 
+
+def test_a_tool_that_posted_the_reply_card_suppresses_the_agents_echo(client, monkeypatch):
+    import request_context
+
+    posted = []
+
+    async def fake_post(channel, thread_ts, text, blocks=None):
+        posted.append(text)
+
+    async def agent_with_card(prompt):
+        request_context.reply.get()["posted"] = True
+        return "Locked: your emails will now sign off with 'Best, A'."
+
+    monkeypatch.setattr(slack_events, "post_to_slack", fake_post)
+    monkeypatch.setattr(slack_events, "run_agent", agent_with_card)
+    body = mention("<@U0BOT> repA lock: sign off with 'Best, A'", event_id="Ev41")
+    client.post("/slack/events", content=body, headers=signed_headers(body))
+    assert posted == ["I'm on it... (as repA)"]
