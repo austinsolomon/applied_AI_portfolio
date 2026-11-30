@@ -64,6 +64,7 @@ class LeadgenState(TypedDict, total=False):
     # Set by dedupe: the final rows and how many duplicates were merged away.
     unique_leads: list[Lead]
     merged: int
+    saved: bool  # the leads are in the database, so [Draft outreach] can find them
 
 
 def route(state: LeadgenState) -> dict:
@@ -143,14 +144,14 @@ async def save_leads(state: LeadgenState, config: RunnableConfig) -> dict:
         await save(state)
     except Exception as error:
         return {"errors": [f"Couldn't save this run: {type(error).__name__}"]}
-    return {}
+    return {"saved": state.get("run_id") is not None}
 
 
 async def deliver(state: LeadgenState, config: RunnableConfig) -> dict:
     """Post the leads as a table (or what went wrong) in the Slack thread the request came from."""
     text, blocks = format_leads(state.get("keyword", ""), state.get("location", ""), state.get("unique_leads", []),
                                 state.get("costs", []), state.get("errors", []), state.get("merged", 0),
-                                state.get("persona", "admin"))
+                                state.get("persona", "admin"), state.get("run_id") if state.get("saved") else None)
     await config["configurable"]["post"](state["channel"], state["thread_ts"], text, blocks=blocks)
     return {}
 
