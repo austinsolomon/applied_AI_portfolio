@@ -96,7 +96,7 @@ a new run. Never interpret a missing final usage report as zero spend.
 | Secrets | Google Secret Manager | `DATABASE_URL` (owner), `APP_DATABASE_URL`, `DASHBOARD_DATABASE_URL`, the provider keys |
 | Image | Artifact Registry | `us-west1-docker.pkg.dev/leadgen-prod-austin/leadgen/leadgen:<commit>` |
 | Dashboard | Streamlit Community Cloud | `streamlit_cloud/streamlit_app.py`, read-only login |
-| Deploys | GitHub Actions | `.github/workflows/deploy.yml`, after CI passes on `main` |
+| Deploys | Retired | The deploy workflow was removed when the GTM agent's leadgen graph replaced this pipeline; the schedule is paused |
 
 Four database logins, each with the least it needs (`leadgen.database_roles`): the owner
 (`DATABASE_URL`) only for migrations; `leadgen_app` for the weekly job (reads and writes rows,
@@ -139,8 +139,9 @@ gcloud scheduler jobs pause leadgen-weekly-friday --location=$R --project=$P
 gcloud scheduler jobs resume leadgen-weekly-friday --location=$R --project=$P
 ```
 
-**Deploy.** Merging to `main` deploys after CI passes: the workflow builds the image, runs
-`leadgen-migrate`, then moves `leadgen-weekly` to the new image. Actions → "Deploy leadgen pipeline agents to Google Cloud" → Run workflow redeploys by hand. A migration that adds a dashboard view also needs the
+**Deploy (retired).** This pipeline no longer deploys from GitHub: the deploy workflow was removed
+when the GTM agent's leadgen graph replaced it, and `leadgen-weekly-friday` is paused. To run it
+again, restore `.github/workflows/deploy.yml` from git history and resume the schedule. A migration that adds a dashboard view also needs the
 grant: rerun `scripts/provision_database_roles.py` (no `--rotate`).
 
 **Rotate a provider key.** Create the new key with the provider, then

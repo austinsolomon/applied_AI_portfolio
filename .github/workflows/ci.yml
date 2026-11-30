@@ -1,16 +1,14 @@
 name: CI
 
-# Runs only when the lead-gen project (or repo-wide config it depends on) changes. A passing run
-# on main triggers the production deploy, so changes to the course-build folders must not start it.
+# Tests for the retired lead-gen pipeline (past build). Runs only when its own files change and no
+# longer triggers any deploy (the deploy workflow was removed).
 # Repo-wide checks (secret scan, file hooks) run on every change in repo-checks.yml.
-# Only this pipeline's own workflow files are listed (not all of .github/), so changes to the GTM
-# agent's workflow don't start the leadgen CI or its production deploy.
+# Only this workflow file is listed (not all of .github/), so GTM agent changes don't start it.
 on:
   pull_request:
     paths:
       - "past_builds/leadgen_pipeline_agents/**"
       - ".github/workflows/ci.yml"
-      - ".github/workflows/deploy.yml"
       - ".pre-commit-config.yaml"
       - ".streamlit/**"
   push:
@@ -18,7 +16,6 @@ on:
     paths:
       - "past_builds/leadgen_pipeline_agents/**"
       - ".github/workflows/ci.yml"
-      - ".github/workflows/deploy.yml"
       - ".pre-commit-config.yaml"
       - ".streamlit/**"
   workflow_dispatch:

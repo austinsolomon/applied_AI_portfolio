@@ -97,18 +97,19 @@ past_builds/        finished projects, each self-contained with its own README
 
 | Project | What it is | Status |
 |---|---|---|
-| [Leadgen pipeline agents](past_builds/leadgen_pipeline_agents/) | Autonomous lead-generation pipeline: finds the markets furthest below goal, plans and prices sourcing, gets one approval, then sources (Google Maps, Exa), dedupes, enriches, qualifies with cited evidence, and writes to the CRM within a budget. Two bounded Claude Agent SDK agents | Live: weekly on Google Cloud |
+| [Leadgen pipeline agents](past_builds/leadgen_pipeline_agents/) | Autonomous lead-generation pipeline: finds the markets furthest below goal, plans and prices sourcing, gets one approval, then sources (Google Maps, Exa), dedupes, enriches, qualifies with cited evidence, and writes to the CRM within a budget. Two bounded Claude Agent SDK agents | Retired: replaced by the GTM agent's leadgen graph |
 | [Vercel coding harness](past_builds/vercel_coding_harness/) | A coding-agent harness built twice (Vercel AI SDK and Claude Agent SDK): tool contracts, approval modes, swappable sandbox, context management, explorer and executor subagents, skills, tool registry, web UI | Course build, extended; the Python version is the starting point for `gtm_agent/` |
 | [Vercel filesystem agent](past_builds/vercel_filesystem_agent/) | An agent that answers questions about sales-call transcripts by running bash in a Vercel Sandbox | Course build, deployed on Vercel |
 | [Research agent, three frameworks](past_builds/research-agent-three-frameworks/) | A research agent that decides, with cited evidence, whether a business takes online orders; the same task in the Claude Agent SDK, Vercel AI SDK, and OpenAI SDK | Course I wrote (Repository 2) |
 | [Semi-automated leadgen skills](past_builds/semi-automated-leadgen-skills/) | A source → enrich → qualify → outreach pipeline in plain Python plus Claude Code skills, with human review of uncertain cases | Course I wrote (Repository 1) |
 
-## Leadgen in production
+## Leadgen pipeline (retired)
 
-The shipped leadgen pipeline is the reference for graph 1. It keeps running from
-`past_builds/leadgen_pipeline_agents/`, separate from the GTM agent, until graph 1 replaces it.
+The shipped leadgen pipeline was the reference for graph 1. It ran weekly on Google Cloud from
+`past_builds/leadgen_pipeline_agents/` until the GTM agent's leadgen graph replaced it: its weekly
+schedule is paused and its deploy workflow removed. The code stays as a past build.
 
-![Demand gaps tab of the live lead-gen dashboard](past_builds/leadgen_pipeline_agents/docs/images/demand_gaps_live.png)
+![Demand gaps tab of the lead-gen dashboard](past_builds/leadgen_pipeline_agents/docs/images/demand_gaps_live.png)
 
 ```mermaid
 flowchart LR
