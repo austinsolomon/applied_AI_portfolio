@@ -15,9 +15,7 @@ path here.
 
 import asyncio
 import os
-import sys
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 
 from claude_agent_sdk import tool
 from pydantic import BaseModel, Field
@@ -25,11 +23,7 @@ from pydantic import BaseModel, Field
 from db import repo
 from request_context import persona, reply, run_id, slack_thread
 
-HERE = Path(__file__).resolve().parent
-for graphs_dir in (HERE / "gtm_agent_graphs", HERE.parent / "gtm_agent_graphs"):
-    if graphs_dir.is_dir():
-        sys.path.insert(0, str(graphs_dir))
-        break
+import graphs_path  # noqa: F401,E402  puts gtm_agent_graphs/ on the import path
 
 from leadgen.apify_run import ApifyRunError  # noqa: E402
 from leadgen.graph import leadgen_graph  # noqa: E402
@@ -208,3 +202,42 @@ def create_style_tool(post: Callable | None = None):
         return text_result(f"Posted in the thread: {text_line}")
 
     return tool("style", STYLE_DESCRIPTION, StyleInput.model_json_schema())(style_tool)
+
+
+# ---------- outreach ----------
+
+class OutreachInput(BaseModel):
+    run_id: int | None = Field(default=None, description="Optional. The leadgen run to draft for; leave out to "
+                                                         "use the latest leads table in this thread.")
+
+
+OUTREACH_DESCRIPTION = """Start drafting outreach emails for a leads table: one draft per lead with an email, reviewed one card at a time in this thread (Approve / Edit / Skip / Back), learning the rep's style from edits.
+WHEN TO USE: "draft outreach", "write emails to these leads", "start outreach for repA".
+WHEN NOT TO USE: there's no leads table in this thread yet; run leadgen first.
+DO NOT: write the emails yourself.
+RETURNS: right away. The first card appears in this thread in about 10-20 seconds; tell the person
+  it has started and stop."""
+
+
+def create_outreach_tool(start: Callable | None = None):
+    """Build the outreach handoff. start is swapped for a fake in tests."""
+
+    async def outreach(args: dict) -> dict:
+        import outreach_runner
+
+        inp = OutreachInput.model_validate(args)
+        thread = slack_thread.get()
+        if thread is None:
+            return text_result("Outreach can only run from Slack.")
+        channel, thread_ts = thread
+        parent = await (repo.leadgen_run(inp.run_id) if inp.run_id else repo.latest_leadgen_run(channel, thread_ts))
+        if parent is None:
+            return text_result("There's no saved leads table in this thread to draft for. Find leads first.")
+        rep = persona.get()
+        (start or outreach_runner.start_in_background)(parent["id"], rep, None, channel, thread_ts,
+                                                       request_run_id=run_id.get())
+        for_whom = "" if rep == "admin" else f" for {rep}"
+        return text_result(f"Started drafting outreach{for_whom} from leads run {parent['id']}. "
+                           "The first card appears in this thread shortly.")
+
+    return tool("outreach", OUTREACH_DESCRIPTION, OutreachInput.model_json_schema())(outreach)

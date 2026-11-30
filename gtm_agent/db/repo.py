@@ -144,3 +144,151 @@ async def add_style_version(rep: str, notes: str, locked_rules: str, source: str
     except Exception as error:
         print("Saving style notes failed:", repr(error), flush=True)
         return None
+
+
+# ---------- outreach (gtm_agent/outreach.py and the outreach graph) ----------
+
+async def _rows(sql: str, args: list) -> list[dict]:
+    if not pool.ready():
+        return []
+    try:
+        async with pool.connection() as conn:
+            cur = await conn.execute(sql, args)
+            names = [c.name for c in cur.description]
+            return [dict(zip(names, row)) for row in await cur.fetchall()]
+    except Exception as error:
+        print("Database read failed:", repr(error), flush=True)
+        return []
+
+
+async def _row(sql: str, args: list) -> dict | None:
+    rows = await _rows(sql, args)
+    return rows[0] if rows else None
+
+
+async def leadgen_run(run_id: int) -> dict | None:
+    """One leadgen run: who it was for and where it was posted."""
+    return await _row("select id, rep, channel, thread_ts from runs where id = %s and job = 'leadgen'", [run_id])
+
+
+async def latest_leadgen_run(channel: str, thread_ts: str) -> dict | None:
+    """The newest leadgen run in a Slack thread that saved leads."""
+    return await _row(
+        """select r.id, r.rep, r.channel, r.thread_ts from runs r
+           where r.job = 'leadgen' and r.channel = %s and r.thread_ts = %s
+             and exists (select 1 from leads l where l.run_id = r.id)
+           order by r.id desc limit 1""", [channel, thread_ts])
+
+
+async def run_leads(run_id: int) -> list[dict]:
+    """A leadgen run's leads, in table order."""
+    return await _rows("select id, position, name, website, email from leads where run_id = %s order by position",
+                       [run_id])
+
+
+async def start_outreach(run_id: int | None, parent_run_id: int, rep: str, actor: str | None, channel: str,
+                         thread_ts: str) -> int | None:
+    """Make (or turn the agent's request row into) the outreach run. Returns its id."""
+    if run_id is None:
+        run_id = await start_run(rep, actor, channel, thread_ts, job="outreach")
+    if run_id is not None:
+        await _execute("update runs set job = 'outreach', parent_run_id = %s, baseline_minutes = %s where id = %s",
+                       [parent_run_id, BASELINE_MINUTES["outreach"], run_id])
+    return run_id
+
+
+async def run_info(run_id: int) -> dict | None:
+    return await _row("select id, job, rep, channel, thread_ts, card_ts, status from runs where id = %s", [run_id])
+
+
+async def set_outreach_counts(run_id: int, total_drafts: int, skipped_no_email: int) -> None:
+    await _execute("update runs set total_drafts = %s, skipped_no_email = %s where id = %s",
+                   [total_drafts, skipped_no_email, run_id])
+
+
+async def set_card_ts(run_id: int, card_ts: str) -> None:
+    await _execute("update runs set card_ts = %s where id = %s", [card_ts, run_id])
+
+
+async def add_run_cost(run_id: int, cost_usd: float) -> None:
+    await _execute("update runs set cost_usd = cost_usd + %s where id = %s", [Decimal(str(cost_usd or 0)), run_id])
+
+
+async def finish_outreach(run_id: int, status: str) -> None:
+    await _execute("update runs set status = %s, finished_at = now() where id = %s", [status, run_id])
+
+
+DRAFT_COLUMNS = ("id, lead_id, position, style_version, site_detail, subject, first_body, final_subject, "
+                 "final_body, decision, revised")
+
+
+async def save_draft(run_id: int, lead_id: int, position: int, style_version: int, detail: str, subject: str,
+                     body: str, cost_usd: float) -> dict | None:
+    row = await _row(
+        f"""insert into drafts (run_id, lead_id, position, style_version, site_detail, subject, first_body, cost_usd)
+            values (%s, %s, %s, %s, %s, %s, %s, %s) returning {DRAFT_COLUMNS}""",
+        [run_id, lead_id, position, style_version, detail, subject, body, Decimal(str(cost_usd or 0))])
+    if row is not None:
+        await add_run_cost(run_id, cost_usd)
+    return row
+
+
+async def get_draft(run_id: int, position: int) -> dict | None:
+    return await _row(f"select {DRAFT_COLUMNS} from drafts where run_id = %s and position = %s", [run_id, position])
+
+
+async def mark_shown(draft_id: int) -> None:
+    await _execute("update drafts set shown_at = now() where id = %s", [draft_id])
+
+
+async def record_decision(draft_id: int, decision: str, final_subject: str | None, final_body: str | None,
+                          edit_distance: float) -> None:
+    """The rep's decision. Deciding again (after Back) overwrites it and marks the draft revised."""
+    await _execute(
+        """update drafts set revised = revised or decision is not null, decision = %s, final_subject = %s,
+                             final_body = %s, edit_distance = %s, decided_at = now()
+           where id = %s""",
+        [decision, final_subject, final_body, Decimal(str(round(edit_distance, 4))), draft_id])
+
+
+async def discard_draft(run_id: int, draft_id: int) -> None:
+    """An undecided draft left by Back: deleted (it's redrafted later) and counted."""
+    await _execute("delete from drafts where id = %s and decision is null", [draft_id])
+    await _execute("update runs set discarded_drafts = discarded_drafts + 1 where id = %s", [run_id])
+
+
+async def decision_counts(run_id: int) -> dict:
+    rows = await _rows("select decision, count(*) as n from drafts where run_id = %s group by decision", [run_id])
+    return {row["decision"]: row["n"] for row in rows}
+
+
+async def add_learned_version(rep: str, notes: str, locked_rules: str, reason: str, draft_id: int,
+                              cost_usd: float) -> dict | None:
+    """A version learned from one edited draft (one per draft: learned_from_draft_id is unique)."""
+    return await _row(
+        f"""insert into style_notes (rep, version, notes, locked_rules, source, reason, learned_from_draft_id, cost_usd)
+            select %s, coalesce(max(version), 0) + 1, %s, %s, 'learned', %s, %s, %s
+            from style_notes where rep = %s
+            returning {STYLE_COLUMNS}""",
+        [rep, notes, locked_rules, reason, draft_id, Decimal(str(cost_usd or 0)), rep])
+
+
+async def learned_version(draft_id: int) -> dict | None:
+    return await _row(f"select {STYLE_COLUMNS} from style_notes where learned_from_draft_id = %s", [draft_id])
+
+
+async def supersede_learning(draft_id: int) -> None:
+    """Back reopened an edited draft: its learned version no longer counts (a re-edit learns anew)."""
+    await _execute("""update style_notes set superseded = true, learned_from_draft_id = null,
+                                         reason = coalesce(reason, '') || ' (undone by Back)'
+                      where learned_from_draft_id = %s""", [draft_id])
+
+
+async def learned_count(run_id: int) -> int:
+    row = await _row("""select count(*) as n from style_notes s join drafts d on d.id = s.learned_from_draft_id
+                        where d.run_id = %s""", [run_id])
+    return row["n"] if row else 0
+
+
+async def draft_by_id(draft_id: int) -> dict | None:
+    return await _row(f"select {DRAFT_COLUMNS} from drafts where id = %s", [draft_id])

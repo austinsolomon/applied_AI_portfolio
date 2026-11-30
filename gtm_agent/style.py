@@ -23,9 +23,10 @@ from pathlib import Path
 from fastapi import BackgroundTasks
 from pydantic import BaseModel, Field
 
+import llm
 import slack_api
 from db import pool, repo
-from settings import REPS, STYLE_MODEL
+from settings import REPS
 from slack_events import is_admin, post_to_slack
 from slack_interactions import on_action, on_submit
 
@@ -34,10 +35,6 @@ MAX_NOTES_CHARS = 2_500  # fits a Slack pop-up field (3,000) with room to edit
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE_PATHS = [d / "gtm_agent_graphs" / "outreach" / "style_template.md" for d in (HERE, HERE.parent)]
-
-# Sonnet 5.5 list prices, dollars per token, for style_notes.cost_usd.
-PRICE_PER_TOKEN = {"input": 2.00 / 1e6, "output": 10.00 / 1e6, "cache_read": 0.10 / 1e6}
-
 
 class Draft(BaseModel):
     notes: str = Field(description="The style notes: one line per section, each starting with *Section:*")
@@ -64,19 +61,7 @@ Writer = Callable[[str], Awaitable[tuple[Draft, float]]]
 
 async def write_with_claude(prompt: str) -> tuple[Draft, float]:
     """One Claude call returning notes + reason (structured output), and what it cost."""
-    import anthropic
-
-    client = anthropic.AsyncAnthropic()
-    response = await client.messages.parse(
-        model=STYLE_MODEL, max_tokens=4_000, system=SYSTEM,
-        messages=[{"role": "user", "content": prompt}], output_format=Draft,
-    )
-    if response.stop_reason == "refusal" or response.parsed_output is None:
-        raise RuntimeError("Claude didn't return style notes")
-    usage = response.usage
-    cost = (usage.input_tokens * PRICE_PER_TOKEN["input"] + usage.output_tokens * PRICE_PER_TOKEN["output"]
-            + (usage.cache_read_input_tokens or 0) * PRICE_PER_TOKEN["cache_read"])
-    return response.parsed_output, cost
+    return await llm.structured(SYSTEM, prompt, Draft)
 
 
 class StyleError(Exception):

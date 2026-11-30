@@ -1,5 +1,6 @@
 """Slack Web API calls beyond posting a message (slack_events.post_to_slack posts).
 
+    post_message    chat.postMessage, returning the new message's ts (to update it later)
     update_message  chat.update   rewrite a posted message in place (the one-card flow)
     open_modal      views.open    open a pop-up; must happen within 3 s of the click (trigger_id)
 
@@ -28,6 +29,13 @@ async def call(method: str, payload: dict) -> dict:
     if not body.get("ok"):
         print(f"Slack {method} failed:", body.get("error"), flush=True)
     return body
+
+
+async def post_message(channel: str, thread_ts: str, text: str, blocks: list[dict]) -> str | None:
+    """Post in a thread and return the message's ts, or None if Slack refused."""
+    body = await call("chat.postMessage", {"channel": channel, "thread_ts": thread_ts, "text": text,
+                                           "blocks": blocks, "unfurl_links": False, "unfurl_media": False})
+    return body.get("ts")
 
 
 async def update_message(channel: str, ts: str, text: str, blocks: list[dict] | None = None) -> dict:

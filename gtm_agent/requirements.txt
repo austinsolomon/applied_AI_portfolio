@@ -7,3 +7,4 @@ apify-client>=2.3,<3
 langgraph>=1.0,<2
 psycopg[binary,pool]>=3.2,<4
 anthropic>=2.14,<3
+langgraph-checkpoint-postgres>=3.2,<4

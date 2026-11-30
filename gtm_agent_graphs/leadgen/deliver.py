@@ -16,6 +16,7 @@ posting, so nothing trails after the table.
 Slack ever rejects the table.
 """
 
+import json
 from urllib.parse import urlparse
 
 from .schema import Lead
@@ -66,9 +67,20 @@ def leads_table(leads: list[Lead]) -> dict:
                                 {"align": "left"}, {"is_wrapped": True}, {"align": "left"}]}
 
 
+def outreach_button(run_id: int | None, leads: list[Lead]) -> dict | None:
+    """[Draft outreach] under the table, only when the run was saved and some lead has an email."""
+    with_email = sum(1 for lead in leads if lead.email)
+    if run_id is None or not with_email:
+        return None
+    return {"type": "actions", "elements": [{
+        "type": "button", "action_id": "outreach_start", "style": "primary", "value": json.dumps({"run_id": run_id}),
+        "text": {"type": "plain_text", "text": f"Draft outreach ({with_email} with email)"}}]}
+
+
 def format_leads(keyword: str, location: str, leads: list[Lead], costs: list[tuple[str, float]],
-                 errors: list[str], merged: int = 0, persona: str = "admin") -> tuple[str, list[dict]]:
-    """The message as (text, blocks): a summary, the leads table, and any problems."""
+                 errors: list[str], merged: int = 0, persona: str = "admin",
+                 run_id: int | None = None) -> tuple[str, list[dict]]:
+    """The message as (text, blocks): a summary, the leads table, any problems, [Draft outreach]."""
     summary = summary_line(keyword, location, leads, costs, merged, persona)
     blocks: list[dict] = [{"type": "section", "text": {"type": "mrkdwn", "text": f"*{summary}*"}}]
     if leads:
@@ -79,6 +91,8 @@ def format_leads(keyword: str, location: str, leads: list[Lead], costs: list[tup
         blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": "No leads found."}})
     if errors:
         blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "\n".join(f"⚠️ {e}" for e in errors)}]})
+    if (button := outreach_button(run_id, leads)) is not None:
+        blocks.append(button)
     return plain_text(summary, leads, errors), blocks
 
 
