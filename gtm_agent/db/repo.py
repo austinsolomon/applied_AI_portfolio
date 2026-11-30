@@ -7,6 +7,10 @@
             └ graph      → save_leadgen_result   source counts, costs, leads rows
       → finish_run           status, tokens, agent cost
 
+    style notes (style.py)
+      → mark_style            the run's job becomes "style" (+ the writing cost)
+      → style_versions / add_style_version   read and append style_notes versions
+
 Costs are added, never overwritten: the agent's cost (finish_run) and the providers' cost
 (save_leadgen_result) arrive in either order, and runs.cost_usd ends up as their sum.
 A database error is logged and swallowed, so recording never breaks a Slack reply.
@@ -94,3 +98,49 @@ async def save_leadgen_result(run_id: int | None, leads: list, costs: list[tuple
                          lead.address])
     except Exception as error:  # recording must never break the reply
         print("Saving leadgen result failed:", repr(error), flush=True)
+
+
+async def mark_style(run_id: int | None, cost_usd: float = 0) -> None:
+    """The request was about style notes: the run's job becomes "style", plus any writing cost."""
+    if run_id is None:
+        return
+    await _execute("update runs set job = 'style', cost_usd = cost_usd + %s where id = %s",
+                   [Decimal(str(cost_usd or 0)), run_id])
+
+
+STYLE_COLUMNS = "id, rep, version, notes, locked_rules, source, reason"
+
+
+async def style_versions(rep: str) -> list[dict]:
+    """Every style_notes version of one rep, oldest first. Empty without a database."""
+    if not pool.ready():
+        return []
+    try:
+        async with pool.connection() as conn:
+            cur = await conn.execute(
+                f"select {STYLE_COLUMNS} from style_notes where rep = %s order by version", [rep])
+            names = [c.name for c in cur.description]
+            return [dict(zip(names, row)) for row in await cur.fetchall()]
+    except Exception as error:  # reading must never break the reply
+        print("Reading style notes failed:", repr(error), flush=True)
+        return []
+
+
+async def add_style_version(rep: str, notes: str, locked_rules: str, source: str, reason: str,
+                            cost_usd: float = 0) -> dict | None:
+    """Append the rep's next version (max + 1). Returns the new row, or None without a database."""
+    if not pool.ready():
+        return None
+    try:
+        async with pool.connection() as conn:
+            cur = await conn.execute(
+                f"""insert into style_notes (rep, version, notes, locked_rules, source, reason, cost_usd)
+                    select %s, coalesce(max(version), 0) + 1, %s, %s, %s, %s, %s
+                    from style_notes where rep = %s
+                    returning {STYLE_COLUMNS}""",
+                [rep, notes, locked_rules, source, reason, Decimal(str(cost_usd or 0)), rep])
+            names = [c.name for c in cur.description]
+            return dict(zip(names, await cur.fetchone()))
+    except Exception as error:
+        print("Saving style notes failed:", repr(error), flush=True)
+        return None
