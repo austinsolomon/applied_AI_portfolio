@@ -287,3 +287,17 @@ def test_a_failed_run_is_recorded_as_failed(client, monkeypatch):
     body = mention("<@U0BOT> hello", event_id="Ev31")
     client.post("/slack/events", content=body, headers=signed_headers(body))
     assert finished == [(8, "failed")]
+
+
+def test_admin_interactions_test_posts_buttons_without_running_the_agent(client, monkeypatch):
+    posted = []
+
+    async def fake_post(channel, thread_ts, text, blocks=None):
+        posted.append((text, [b["type"] for b in blocks or []]))
+
+    monkeypatch.setattr(slack_events, "post_to_slack", fake_post)
+    monkeypatch.delenv("ADMIN_SLACK_USER_IDS", raising=False)
+    body = mention("<@U0BOT> admin interactions test", event_id="Ev40")
+    client.post("/slack/events", content=body, headers=signed_headers(body))
+    assert client.calls["prompts"] == []
+    assert posted == [("Interactions test", ["section", "actions"])]

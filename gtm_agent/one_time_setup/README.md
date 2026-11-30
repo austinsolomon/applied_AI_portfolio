@@ -155,6 +155,16 @@ It replies "I'm on it...running" in the thread, then the answer.
 - The agent works on a throwaway copy of the image's code (`SANDBOX=temp-copy`).
 - Secrets live in Secret Manager and reach the container as environment variables.
 
+## Slack buttons and pop-ups (Interactivity, once)
+
+Cards with buttons (style notes, outreach drafts) need Slack's Interactivity:
+
+1. api.slack.com/apps → GTM Agent → **Interactivity & Shortcuts** → turn **On**.
+2. Request URL: `<service URL>/slack/interactions` (the service URL from `gcloud run services describe gtm-agent --region us-central1 --format='value(status.url)'`).
+3. **Save Changes**.
+4. Check it: in Slack, `@gtm-agent admin interactions test` posts two buttons. **Click me** rewrites
+   the message; **Open a pop-up** opens a form whose text is echoed in the thread.
+
 ## Automatic deploys from GitHub (after the first manual deploy)
 
 Once this is set up, nobody deploys from a laptop. Merging a pull request that changes
