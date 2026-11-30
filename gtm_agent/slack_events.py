@@ -25,7 +25,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse, Response
 
 from db import repo
-from request_context import persona, reply, run_id, run_usage, slack_thread
+from request_context import actor, persona, reply, run_id, run_usage, slack_thread
 from slack_history import thread_prompt
 
 router = APIRouter()
@@ -184,6 +184,7 @@ async def handle_message(prompt: str, channel: str, thread_ts: str, acting_as: s
     # Tools that hand off to a graph (gtm_tools.leadgen) read these to know where to post and for whom.
     slack_thread.set((channel, thread_ts))
     persona.set(acting_as)
+    actor.set(user_id)
     # One runs row per request (no-op without a database); a handoff tool may change its job.
     run_id.set(await repo.start_run(acting_as, user_id, channel, thread_ts))
     run_usage.set(None)

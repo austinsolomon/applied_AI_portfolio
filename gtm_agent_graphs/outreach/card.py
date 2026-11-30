@@ -87,35 +87,39 @@ def _cell(value) -> dict:
 
 
 def summary_blocks(text: str, rep: str, counts: dict, total: int, no_email: int, style_from: int, style_to: int,
-                   learned: int, unreviewed: int, drafts: list[dict]) -> list[dict]:
-    """The finished batch: the numbers as a two-column grid, then one table row per draft.
+                   learned: int, unreviewed: int, drafts: list[dict]) -> tuple[list[dict], list[dict] | None]:
+    """The finished batch as (card blocks, drafts blocks).
 
-        Done for repB · 6 drafts
-        Approved  3             Edited  3
-        Skipped   0             Approved without review  2
-        Leads without email 14  Style notes  v2 → v3 (1 learned)
-        ┌───┬──────────┬───────┬─────────┬──────────┬───────┐
+    Slack allows one table per message, so the card shows the totals as a one-row table and the
+    per-draft table goes in a second message right below it:
+
+        Done for repB · 5 drafts
+        │ Approved │ Edited │ Skipped │ Without review │ No email │ Style notes │
+        │    5     │   0    │    0    │       4        │    14    │ v1 (same)   │
+
+        Drafts for repB
         │ # │ Business │ Email │ Subject │ Decision │ Style │
-        └───┴──────────┴───────┴─────────┴──────────┴───────┘
     """
     style = f"v{style_from} → v{style_to} ({learned} learned)" if style_to != style_from else f"v{style_to} (unchanged)"
-    stats = [("Approved", counts.get("approved", 0)), ("Edited", counts.get("edited", 0)),
-             ("Skipped", counts.get("skipped", 0)), ("Approved without review", unreviewed),
-             ("Leads without email", no_email), ("Style notes", style)]
-    blocks = [
+    header = ["Approved", "Edited", "Skipped", "Approved without review", "Leads without email", "Style notes"]
+    values = [counts.get("approved", 0), counts.get("edited", 0), counts.get("skipped", 0), unreviewed, no_email, style]
+    card = [
         {"type": "section", "text": {"type": "mrkdwn", "text": f"*Done for {rep}* · {total} drafts"}},
-        {"type": "section", "fields": [{"type": "mrkdwn", "text": f"*{name}*\n{value}"} for name, value in stats]},
+        {"type": "table", "rows": [[_cell(h) for h in header], [_cell(v) for v in values]],
+         "column_settings": [{"align": "right"}] * 5 + [{"align": "left"}]},
     ]
-    if drafts:
-        rows = [[_cell(h) for h in ("#", "Business", "Email", "Subject", "Decision", "Style")]]
-        for d in drafts[:99]:
-            decision = d.get("decision") or "—"
-            if decision == "approved" and d.get("shown_at") is None:
-                decision = "approved (all)"
-            subject = d.get("final_subject") or d.get("subject") or ""
-            rows.append([_cell(d["position"] + 1), _cell(d.get("name")), _cell(d.get("email")),
-                         _cell(subject[:60]), _cell(decision), _cell(f"v{d['style_version']}")])
-        blocks.append({"type": "table", "rows": rows,
-                       "column_settings": [{"align": "right"}, {"is_wrapped": True}, {"align": "left"},
-                                           {"is_wrapped": True}, {"align": "left"}, {"align": "left"}]})
-    return blocks
+    if not drafts:
+        return card, None
+    rows = [[_cell(h) for h in ("#", "Business", "Email", "Subject", "Decision", "Style")]]
+    for d in drafts[:99]:
+        decision = d.get("decision") or "—"
+        if decision == "approved" and d.get("shown_at") is None:
+            decision = "approved (all)"
+        subject = d.get("final_subject") or d.get("subject") or ""
+        rows.append([_cell(d["position"] + 1), _cell(d.get("name")), _cell(d.get("email")),
+                     _cell(subject[:60]), _cell(decision), _cell(f"v{d['style_version']}")])
+    table = [{"type": "section", "text": {"type": "mrkdwn", "text": f"*Drafts for {rep}*"}},
+             {"type": "table", "rows": rows,
+              "column_settings": [{"align": "right"}, {"is_wrapped": True}, {"align": "left"},
+                                  {"is_wrapped": True}, {"align": "left"}, {"align": "left"}]}]
+    return card, table

@@ -21,7 +21,7 @@ from claude_agent_sdk import tool
 from pydantic import BaseModel, Field
 
 from db import repo
-from request_context import persona, reply, run_id, slack_thread
+from request_context import actor, persona, reply, run_id, slack_thread
 
 import graphs_path  # noqa: F401,E402  puts gtm_agent_graphs/ on the import path
 
@@ -252,3 +252,37 @@ def create_outreach_tool(start: Callable | None = None):
                            "The first card appears in this thread shortly.")
 
     return tool("outreach", OUTREACH_DESCRIPTION, OutreachInput.model_json_schema())(outreach)
+
+
+# ---------- scorecard ----------
+
+class ScorecardInput(BaseModel):
+    days: int | None = Field(default=None, description="Optional. How many days back, 1-90. Default 7.")
+
+
+SCORECARD_DESCRIPTION = """Post the GTM agent's scorecard in this thread: volume, usage, quality, time saved, outcomes, cost, and learning by style version.
+WHEN TO USE: "scorecard", "how is the agent doing", "show me the metrics / stats this week".
+RETURNS: once posted; the card is the whole reply. Admins only."""
+
+
+def create_scorecard_tool(post: Callable | None = None):
+    async def scorecard_tool(args: dict) -> dict:
+        import scorecard
+        from slack_events import is_admin
+
+        inp = ScorecardInput.model_validate(args)
+        thread = slack_thread.get()
+        if thread is None:
+            return text_result("The scorecard can only be posted from Slack.")
+        if not is_admin(actor.get() or ""):
+            return text_result("The scorecard is for admins only.")
+        days = min(max(inp.days or 7, 1), 90)
+        text_line, main, learning = scorecard.card(await scorecard.gather(days))
+        send = post or default_post()
+        await send(*thread, text_line, main)
+        await send(*thread, "Learning by style version", learning)  # one table per Slack message
+        if (state := reply.get()) is not None:
+            state["posted"] = True
+        return text_result(f"Posted in the thread: {text_line}")
+
+    return tool("scorecard", SCORECARD_DESCRIPTION, ScorecardInput.model_json_schema())(scorecard_tool)

@@ -223,10 +223,12 @@ async def summary(state: OutreachState, config: RunnableConfig) -> dict:
     unreviewed = await deps.unreviewed(state["run_id"])
     text = summary_text(state["rep"], counts, len(state["leads"]), state.get("no_email", 0),
                         state.get("style_start", 0), style["version"] if style else 0, learned, unreviewed)
-    blocks = summary_blocks(text, state["rep"], counts, len(state["leads"]), state.get("no_email", 0),
-                            state.get("style_start", 0), style["version"] if style else 0, learned, unreviewed,
-                            await deps.batch_drafts(state["run_id"]))
-    await deps.update_card(state["channel"], state["card_ts"], text, blocks)
+    card, drafts_table = summary_blocks(text, state["rep"], counts, len(state["leads"]), state.get("no_email", 0),
+                                        state.get("style_start", 0), style["version"] if style else 0, learned,
+                                        unreviewed, await deps.batch_drafts(state["run_id"]))
+    await deps.update_card(state["channel"], state["card_ts"], text, card)
+    if drafts_table:  # Slack allows one table per message, so the drafts go right below
+        await deps.post(state["channel"], state["thread_ts"], f"Drafts for {state['rep']}", drafts_table)
     await deps.finish(state["run_id"], "succeeded")
     return {}
 

@@ -27,6 +27,7 @@ class FakeSlack:
     def __init__(self):
         self.cards: list[tuple[str, list[dict]]] = []  # every version of the card, in order
         self.posts: list[str] = []
+        self.post_blocks: list[list[dict] | None] = []
 
     async def post_message(self, channel, thread_ts, text, blocks):
         self.cards.append((text, blocks))
@@ -38,6 +39,7 @@ class FakeSlack:
 
     async def post(self, channel, thread_ts, text, blocks=None):
         self.posts.append(text)
+        self.post_blocks.append(blocks)
 
 
 def fake_deps(slack: FakeSlack, prompts: list | None = None):
@@ -122,10 +124,11 @@ def test_leads_to_cards_to_summary_with_learning_from_an_edit(db):
     run = scenario(flow)
     assert slack.cards[-1][0] == ("Done for repA: 1 approved · 1 edited · 1 skipped of 3 drafts\n"
                                   "1 lead had no email\nStyle notes: v1 → v2 (1 learned from your edits)")
-    summary = slack.cards[-1][1]
-    fields = [f["text"] for f in summary[1]["fields"]]
-    assert fields[0] == "*Approved*\n1" and fields[-1] == "*Style notes*\nv1 → v2 (1 learned)"
-    table = summary[2]
+    totals = slack.cards[-1][1][1]  # one-row table of the totals on the card
+    assert totals["type"] == "table" and len(totals["rows"]) == 2
+    assert [c["text"] for c in totals["rows"][1]] == ["1", "1", "1", "0", "1", "v1 → v2 (1 learned)"]
+    assert slack.posts[-1] == "Drafts for repA"  # one table per Slack message: drafts go right below
+    table = slack.post_blocks[-1][1]
     assert table["type"] == "table" and len(table["rows"]) == 4  # header + 3 drafts
     assert [c["text"] for c in table["rows"][2]] == ["2", "Body Works", "team@bodyworks.example", "Quick idea",
                                                       "edited", "v1"]
@@ -275,7 +278,7 @@ def test_approve_all_drafts_and_approves_the_rest_without_review(db):
     drafts = db.execute("select position, decision, shown_at is not null from drafts where run_id = %s "
                         "order by position", [run]).fetchall()
     assert drafts == [(0, "skipped", True), (1, "approved", True), (2, "approved", False)]
-    assert [c["text"] for c in slack.cards[-1][1][2]["rows"][3]][4] == "approved (all)"
+    assert [c["text"] for c in slack.post_blocks[-1][1]["rows"][3]][4] == "approved (all)"
 
 
 def test_approve_all_asks_to_confirm_and_is_hidden_on_the_last_card():

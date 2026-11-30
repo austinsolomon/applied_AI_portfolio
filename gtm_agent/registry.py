@@ -15,7 +15,7 @@ from typing import Any
 from claude_agent_sdk import SdkMcpTool
 
 from approval import ApprovalConfig, create_approval
-from gtm_tools import create_leadgen_tool, create_outreach_tool, create_style_tool
+from gtm_tools import create_leadgen_tool, create_outreach_tool, create_scorecard_tool, create_style_tool
 from sandbox import Sandbox
 from skills import Skill
 from tools import (
@@ -85,6 +85,7 @@ def register_builtins(
     registry.register("leadgen", create_leadgen_tool())
     registry.register("style", create_style_tool())
     registry.register("outreach", create_outreach_tool())
+    registry.register("scorecard", create_scorecard_tool())
 
 
 def wrap_tool(
