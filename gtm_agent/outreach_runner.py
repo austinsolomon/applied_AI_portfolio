@@ -65,6 +65,7 @@ class Deps:
     decision_counts = staticmethod(repo.decision_counts)
     learned_count = staticmethod(repo.learned_count)
     unreviewed = staticmethod(repo.unreviewed_count)
+    batch_drafts = staticmethod(repo.batch_drafts)
     add_run_cost = staticmethod(repo.add_run_cost)
     finish = staticmethod(repo.finish_outreach)
 

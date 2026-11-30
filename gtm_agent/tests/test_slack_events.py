@@ -306,3 +306,28 @@ def test_a_tool_that_posted_the_reply_card_suppresses_the_agents_echo(client, mo
     body = mention("<@U0BOT> repA lock: sign off with 'Best, A'", event_id="Ev41")
     client.post("/slack/events", content=body, headers=signed_headers(body))
     assert posted == ["I'm on it... (as repA)"]
+
+
+def test_a_reply_in_a_thread_keeps_the_threads_rep_unless_it_names_another(client, monkeypatch):
+    started = []
+
+    async def fake_start(rep, actor, channel, thread_ts):
+        started.append(rep)
+
+    async def thread_rep(channel, thread_ts):
+        return "repB" if (channel, thread_ts) == ("C1", "100.0") else None
+
+    async def no_history(prompt, *args):
+        return prompt
+
+    monkeypatch.delenv("ADMIN_SLACK_USER_IDS", raising=False)
+    monkeypatch.setattr(slack_events.repo, "start_run", fake_start)
+    monkeypatch.setattr(slack_events.repo, "thread_rep", thread_rep)
+    monkeypatch.setattr(slack_events, "thread_prompt", no_history)
+    for n, text in enumerate(["I want golf coaches in Dallas, Texas", "repA only exa"]):
+        body = mention(f"<@U0BOT> {text}", event_id=f"Ev5{n}", ts=f"10{n + 1}.0", thread_ts="100.0")
+        client.post("/slack/events", content=body, headers=signed_headers(body))
+    body = mention("<@U0BOT> find dentists", event_id="Ev59", ts="200.0")  # a new message starts as admin
+    client.post("/slack/events", content=body, headers=signed_headers(body))
+    assert started == ["repB", "repA", "admin"]
+    assert client.calls["posts"][0][2] == "I'm on it... (as repB)"
