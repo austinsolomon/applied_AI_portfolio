@@ -1,7 +1,8 @@
 """The GTM agent's only entry point: a web server that receives Slack messages.
 
 Routes:
-  POST /slack/events   Slack's Events API (slack_events.py): check, run the agent, reply in the thread
+  POST /slack/events        Slack's Events API (slack_events.py): check, run the agent, reply in the thread
+  POST /slack/interactions  button clicks and pop-up submissions (slack_interactions.py)
   GET  /health         ok if the server is up; GitHub Actions checks it after each deploy
 
 There is no web UI and no command line: Slack is the only way in. The URL is public so Slack can
@@ -23,6 +24,7 @@ from fastapi import FastAPI
 # with "asyncio.run() cannot be called from a running event loop".
 import agent  # noqa: F401
 from slack_events import router as slack_router
+from slack_interactions import router as interactions_router
 
 # Cloud Run sets PORT (8080) and needs the server on all interfaces (HOST=0.0.0.0, set in the
 # Dockerfile). The defaults keep a local run private to your machine.
@@ -42,6 +44,7 @@ async def lifespan(_app: FastAPI):
 # docs_url/redoc_url/openapi_url=None: no automatic API pages, so Slack and /health are the only routes.
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 app.include_router(slack_router)
+app.include_router(interactions_router)
 
 
 @app.get("/health")

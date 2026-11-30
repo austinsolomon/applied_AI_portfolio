@@ -5,6 +5,8 @@
 #
 # Event subscriptions are added after the first deploy (gtm_agent/one_time_setup/README.md, step 6), because Slack
 # checks the request URL as soon as it is saved, and the Cloud Run URL doesn't exist yet.
+# Interactivity (buttons and pop-ups) is turned on the same way, after deploy:
+#   Interactivity & Shortcuts → On → Request URL: <service URL>/slack/interactions
 display_information:
   name: GTM Agent
   description: The applied AI portfolio's GTM agent (Claude Agent SDK on Cloud Run)
