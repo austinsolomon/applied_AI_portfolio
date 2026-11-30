@@ -83,6 +83,24 @@ gcloud secrets add-iam-policy-binding APIFY_API_KEY --project=applied-ai-portfol
 
 Same for `EXA_API_KEY`.
 
+## 4b. Database (Cloud SQL, once)
+
+The bot saves every run, lead, draft and style-notes version in a Cloud SQL Postgres database
+(≈ $10/month). Create it once:
+
+```bash
+PROJECT_ID=applied-ai-portfolio gtm_agent/one_time_setup/gcp/cloud_sql_setup.sh
+```
+
+It turns on the Cloud SQL API, creates instance `gtm-agent-db` (Postgres 16, smallest size, daily
+backups; ~5-10 minutes), creates database and user `gtm_agent` with a generated password, stores
+the connection string as the `DATABASE_URL` secret (never printed), and grants the bot and
+GitHub's deployer the access they need. Safe to run again (it then sets a new password).
+
+The next deploy attaches the database automatically, and the bot creates its tables on startup
+(`gtm_agent/db/migrations/`). Check with `curl <service URL>/health`: `"database": true`.
+Until the script has run, deploys skip the database and the bot works as before.
+
 ## 5. First deploy (by hand, once)
 
 ```bash
