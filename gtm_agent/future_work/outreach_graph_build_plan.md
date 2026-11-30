@@ -1,12 +1,13 @@
 # Build plan: outreach graph (drafting + learning loop)
 
-How the [outreach design](../../gtm_agent_graphs/outreach/DESIGN.md) gets built: 5 phases, about 9 pull requests, each testable in Slack
+How the [outreach design](../../gtm_agent_graphs/outreach/DESIGN.md) gets built: 6 phases, about 11 pull requests, each testable in Slack
 before the next starts. Prerequisite: simulated reps (`@gtm-agent repA …`), PR #73.
 
 ```
 Phase 1  Foundation
- 1a  Cloud SQL + schema + migrations
- 1b  record agent runs + leadgen runs
+ 1a  thread memory (Slack history → agent)
+ 1b  Cloud SQL + schema + migrations
+ 1c  record runs + leads
          │
 Phase 2  Style notes
  2a  /slack/interactions + Slack API helpers
@@ -22,20 +23,25 @@ Phase 4  Learning + scorecard
          │
 Phase 5  Hardening
  5   Cloud Tasks for runs and clicks
+         │
+Phase 6  LangSmith
+ 6   tracing for agent + both graphs, evals
 ```
 
 ## What you do, by phase
 
 | Phase | You |
 |---|---|
-| 1a | Run `one_time_setup/gcp/cloud_sql_setup.sh`; merge |
-| 1b | Merge; run one leadgen request as repA; check 3 queries |
+| 1a | Add Slack scopes `channels:history`, `groups:history`; reinstall the app; merge |
+| 1b | Run `one_time_setup/gcp/cloud_sql_setup.sh`; merge |
+| 1c | Merge; run one leadgen request as repA; check 3 queries |
 | 2a | Turn on Interactivity in the Slack app; merge |
 | 2b | Merge; seed and change repA's notes |
 | 3a, 3b | Merge; swipe through a batch |
 | 4a | Merge; edit a draft and watch the next one change |
 | 4b | Run the scheduler setup line; merge; read the scorecard |
 | 5 | Merge |
+| 6 | Add `LANGSMITH_API_KEY` to Secret Manager (and grant the bot read access); merge |
 
 ---
 
@@ -43,7 +49,22 @@ Phase 5  Hardening
 
 Goal: a database every later phase writes to. Measurement starts from the first run.
 
-### 1a · Cloud SQL, schema, migrations
+### 1a · Thread memory
+
+Fixes: in a thread, "only exa, add another 5" fails today because every message starts the agent
+fresh. See DESIGN.md 5.4.
+
+| File | What |
+|---|---|
+| `gtm_agent/slack_history.py` (new) | `thread_context(channel, thread_ts, before_ts)`: `conversations.replies`, keeps the last ~30 messages / ~8,000 characters, labels each as "you" or "bot", uses a table's plain-text summary |
+| `gtm_agent/slack_events.py` | In a thread, prepend "Conversation so far: … New message: …" to the prompt; a message that starts a thread is unchanged |
+| `one_time_setup/slack/slack_app_manifest.yaml` | + `channels:history`, `groups:history` |
+| Tests | Fake Slack history: labels, ordering, the current message excluded, size cap, top-level message unchanged, Slack error → run continues without history |
+
+Test in Slack: in a leadgen thread, "only exa, add another 5" starts an Exa-only run for the same
+business type and city with 5 leads.
+
+### 1b · Cloud SQL, schema, migrations
 
 You run once: `one_time_setup/gcp/cloud_sql_setup.sh` (≈ $10/month).
 
@@ -51,7 +72,8 @@ You run once: `one_time_setup/gcp/cloud_sql_setup.sh` (≈ $10/month).
 |---|---|
 | `one_time_setup/gcp/cloud_sql_setup.sh` (new) | Turns on the Cloud SQL Admin API; creates instance `gtm-agent-db` (Postgres 16, smallest size, `us-central1`), database `gtm_agent`, user `gtm_agent` with a generated password; stores `DATABASE_URL` (Unix-socket form for Cloud Run) in Secret Manager; grants the runtime service account Cloud SQL Client and access to the secret |
 | `deploy/deploy.sh` | Only if the `DATABASE_URL` secret exists: `--add-cloudsql-instances` and `DATABASE_URL` in `--set-secrets`. No database means a deploy exactly like today's |
-| `gtm_agent/db/migrations/0001_foundation.sql` (new) | All 10 tables from DESIGN.md section 8, plus `drafts.shown_at`, `actor_slack_user_id`, `reps.is_test`; uniqueness rules and indexes. Seeds `time_baselines` (leadgen 5 min, outreach 5 min) and `reps` (admin, repA, repB as test reps) |
+| `gtm_agent/db/migrations/0001_foundation.sql` (new) | The 4 tables from DESIGN.md section 8.2 (`runs`, `leads`, `drafts`, `style_notes`), the `leadgen_runs` / `outreach_runs` views, uniqueness rules and indexes |
+| `gtm_agent/settings.py` (new) | The rep list (admin, repA, repB; roles; Slack IDs once real) and the 5-minute time baselines, as code settings |
 | `gtm_agent/db/migrate.py` (new) | `schema_migrations` table; applies new `.sql` files in order at startup; safe to rerun |
 | `gtm_agent/db/pool.py` (new) | Shared async Postgres connection pool, opened at startup |
 | `gtm_agent/app.py` | Startup: if `DATABASE_URL` is set, migrate and open the pool; otherwise run exactly as today |
@@ -59,23 +81,23 @@ You run once: `one_time_setup/gcp/cloud_sql_setup.sh` (≈ $10/month).
 | `.github/workflows/gtm-agent.yml` | Postgres service container so database tests run on every PR |
 | Tests | Migrations apply twice cleanly; seed rows exist; uniqueness rules reject duplicates |
 
-Test: Cloud SQL Studio shows the 10 tables and the 3 reps.
+Test: Cloud SQL Studio shows the 4 tables and 2 views.
 
-### 1b · Record every run
+### 1c · Record every run
 
 ```
 Slack message
-  → agent_runs row (rep, actor, job)
+  → runs row (job, rep, actor)
   → agent works
-     └ leadgen → leadgen_runs + leads
-  → agent_runs finished (tokens, cost)
+     └ leadgen → same row gets leadgen columns + leads rows
+  → runs row finished (status, tokens, cost)
 ```
 
 | File | What |
 |---|---|
-| `gtm_agent/db/repo.py` (new) | `rep_by_name`, `start_agent_run`, `finish_agent_run`, `save_leadgen_run`, `save_leads` |
+| `gtm_agent/db/repo.py` (new) | `start_run`, `finish_run`, `save_leadgen_result` (counts, costs), `save_leads` |
 | `gtm_agent/request_context.py` | + `agent_run_id`, `job` (a handoff tool sets it; none = `question`) |
-| `gtm_agent/slack_events.py` | Start an `agent_runs` row before the agent runs; finish it with status, tokens and the SDK's reported cost |
+| `gtm_agent/slack_events.py` | Start a `runs` row before the agent runs; finish it with status, tokens and the SDK's reported cost |
 | `gtm_agent/gtm_tools.py` | Leadgen handoff sets `job = leadgen` and passes a `save` function to the graph |
 | `gtm_agent_graphs/leadgen/graph.py` | New node `save_leads` between `dedupe` and `deliver`: the run (source counts, merged count, Apify and Exa costs) and the deduped leads with table positions. A save failure still posts the table, with a ⚠️ line |
 | Tests | Fake pool: run → rows; persona → `rep_id`; Slack user → `actor_slack_user_id` |
@@ -83,7 +105,7 @@ Slack message
 Test in Slack: `@gtm-agent repA find dentists in Denver`, then:
 
 ```sql
-select job, cost_usd from agent_runs order by id desc limit 3;
+select job, rep, cost_usd from runs order by id desc limit 3;
 select apify_count, exa_count, merged_count, cost_apify_usd, cost_exa_usd from leadgen_runs order by id desc limit 1;
 select count(*) from leads where run_id = (select max(id) from leadgen_runs);
 ```
@@ -183,8 +205,8 @@ resume graph with Command(resume=…)
 | One action per draft | Decision applies only if the draft is still `ready`, checked in the same SQL update; double clicks do nothing |
 | Seconds to decide | `decided_at − shown_at` |
 | Edit size | Character-level difference between first and final body, 0–1 (`difflib`) |
-| Prefetch | After a card is shown, lead N+1 is drafted in the background with the current notes; on Edit it's marked `discarded` and redrafted |
-| Back | Previous decision → `superseded_by`; current draft → `discarded`; previous card reopens |
+| Prefetch | After a card is shown, lead N+1 is drafted in the background with the current notes; on Edit that draft is rewritten in place with the new notes and `runs.discarded_drafts` goes up by 1 |
+| Back | The current (undecided) draft is cleared; the previous card reopens; its new decision overwrites the old one and sets `revised = true` |
 | Concurrency | Per-batch row lock (`SELECT … FOR UPDATE`) so a click and a prefetch never write the same batch at once |
 | Tests | Approve, Edit, Skip and Back paths; double click; wrong user; prefetch discarded after an edit; pause/resume survives a restart (state reloads from Postgres) |
 
@@ -194,7 +216,7 @@ the closest to "Back left, the rest right". Check it in Block Kit Builder and on
 
 Test in Slack: `repA find massage therapists in Seattle` → [Draft outreach] → swipe every card,
 using each button at least once including Back → "Done: …" summary; counts in `drafts` and
-`draft_decisions` match.
+the `drafts` decisions match.
 
 ---
 
@@ -240,4 +262,16 @@ Test in Slack: edit card 2 to shorten the closing → card 3's draft has the sho
 |---|---|
 | Cloud Tasks queue + `/tasks/run_graph` | Graph runs and click handling survive restarts and retry, instead of in-process background tasks |
 | Retries and alerts | A failed task posts in the thread; repeated failures DM the admin |
-| Optional: LangSmith tracing | Step-by-step traces and cost per run alongside the database |
+
+---
+
+## Phase 6 · LangSmith
+
+Added last, once the brain and both graphs work (DESIGN.md 7.4).
+
+| What | How |
+|---|---|
+| Tracing | `LANGSMITH_TRACING=true`, project `gtm-agent`, `LANGSMITH_API_KEY` from Secret Manager (deploy mounts it only if the secret exists); the agent run and both graphs traced with metadata `rep`, `job`, `run_id`; the trace id saved on `runs.langsmith_trace_id` |
+| Threads | The outreach run id is the LangGraph `thread_id`, so each batch is one LangSmith thread |
+| Evaluations | Datasets built from edited and skipped drafts; rerun after prompt changes to catch regressions |
+| Test | Each Slack request and each batch appears as a trace with its metadata; an evaluation runs after a prompt change |
