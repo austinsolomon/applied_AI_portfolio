@@ -12,7 +12,8 @@
     resume() → Command(resume={action, draft_id, subject?, body?}) → next card, or the summary
 
 One lock per batch makes clicks run one at a time, and a click whose draft isn't the one the
-graph is waiting on (a double click, an old card) is dropped. The graph's state is in LangGraph's
+graph is waiting on (a double click, an old card) is dropped. After each card is shown, the next
+lead's draft is written in the background (prefetch), and a click waits for it to finish first. The graph's state is in LangGraph's
 Postgres checkpointer (db/pool.py), so a batch resumes after a restart.
 """
 
@@ -28,13 +29,15 @@ import slack_api
 import style
 from db import pool, repo
 from outreach.card import working_blocks  # noqa: E402
-from outreach.graph import build_graph  # noqa: E402
+from outreach.graph import build_graph, write_draft_at  # noqa: E402
 from outreach.site import fetch_homepage  # noqa: E402
 from slack_events import post_to_slack
 from slack_interactions import on_action, on_submit
 
 _graphs: dict[int, object] = {}
 _locks: dict[int, asyncio.Lock] = {}
+# The next card's draft being written in the background, per batch (see prefetch()).
+_prefetches: dict[int, asyncio.Task] = {}
 # Running batches. asyncio keeps only weak references to tasks, so they're held here until done.
 _running: set[asyncio.Task] = set()
 
@@ -115,13 +118,42 @@ def _config(run_id: int, deps: Deps) -> dict:
 
 
 async def _run(run_id: int, value, channel: str, thread_ts: str, deps: Deps) -> None:
-    """Run the graph until its next pause or the end; a crash is reported in the thread."""
+    """Run the graph until its next pause or the end, then prefetch; a crash is reported in the thread."""
     try:
         await graph().ainvoke(value, _config(run_id, deps))
     except Exception as error:  # say so in the thread instead of going quiet
         print("Outreach error:", repr(error), flush=True)
         await deps.post(channel, thread_ts, f"Sorry, outreach stopped: {error}")
         await repo.finish_outreach(run_id, "failed")
+        return
+    _prefetches[run_id] = asyncio.create_task(prefetch(run_id, deps))
+
+
+async def prefetch(run_id: int, deps: Deps) -> None:
+    """While a card waits, write the next lead's draft with the current notes.
+
+    Approve or Skip then shows it at once. If an edit changes the notes first, the graph's
+    draft_next sees the older style version, discards this draft and writes a new one. A failure
+    only costs the speed-up: draft_next writes the draft itself.
+    """
+    try:
+        snapshot = await graph().aget_state(_config(run_id, deps))
+        state = snapshot.values
+        if not snapshot.next or "leads" not in state:
+            return  # the batch ended
+        position = state["position"] + 1
+        if position < len(state["leads"]):
+            style_now = await deps.current_style(state["rep"])
+            await write_draft_at(state, deps, position, style_now)
+    except Exception as error:  # the prefetch is only a speed-up
+        print("Prefetch failed:", repr(error), flush=True)
+
+
+async def _finish_prefetch(run_id: int) -> None:
+    """Wait for a running prefetch, so it and the click never write the same draft at once."""
+    task = _prefetches.pop(run_id, None)
+    if task is not None:
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def start(parent_run_id: int, rep: str, actor: str | None, channel: str, thread_ts: str,
@@ -174,6 +206,7 @@ async def resume(run_id: int, decision: dict, deps: Deps | None = None) -> bool:
     async with _locks.setdefault(run_id, asyncio.Lock()):
         if await waiting_on(run_id, deps) != decision.get("draft_id"):
             return False  # double click or an old card
+        await _finish_prefetch(run_id)
         await _run(run_id, Command(resume=decision), run["channel"], run["thread_ts"], deps)
     return True
 

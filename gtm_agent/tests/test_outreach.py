@@ -92,6 +92,8 @@ def scenario(flow):
         try:
             return await flow()
         finally:
+            for run_id in list(outreach_runner._prefetches):  # let background drafts finish
+                await outreach_runner._finish_prefetch(run_id)
             await pool.close_pool()
     return asyncio.run(run())
 
@@ -128,9 +130,10 @@ def test_leads_to_cards_to_summary_with_learning_from_an_edit(db):
                          "where rep = 'repA' order by version").fetchall()
     assert learned == [(1, "seed", "- Sign off 'Best, A'", False), (2, "learned", "- Sign off 'Best, A'", True)]
     row = db.execute("""select job, status, parent_run_id is not null, total_drafts, skipped_no_email, card_ts,
-                               cost_usd, baseline_minutes from runs where id = %s""", [run]).fetchone()
+                               cost_usd, baseline_minutes, discarded_drafts from runs where id = %s""", [run]).fetchone()
     assert row[:6] == ("outreach", "succeeded", True, 3, 1, "card.1")
-    assert float(row[6]) == pytest.approx(0.05) and row[7] == 5  # 3 drafts + 1 learning
+    # 3 drafts + 1 learning + the draft 3 prefetched with v1, discarded after the edit taught v2
+    assert float(row[6]) == pytest.approx(0.06) and row[7] == 5 and row[8] == 1
 
 
 @needs_db
@@ -157,7 +160,8 @@ def test_back_reopens_the_previous_card_and_undoes_its_learning(db):
     versions = db.execute("select version, source, superseded, learned_from_draft_id from style_notes "
                           "where rep = 'repA' order by version").fetchall()
     assert [(v, s, sup) for v, s, sup, _ in versions] == [(1, "seed", False), (2, "learned", True), (3, "undo", False)]
-    assert db.execute("select discarded_drafts from runs where id = %s", [run]).fetchone() == (1,)
+    # draft 3 twice: the v1 prefetch after the edit, then the v2 rewrite dropped by Back
+    assert db.execute("select discarded_drafts from runs where id = %s", [run]).fetchone() == (2,)
 
 
 @needs_db
@@ -290,3 +294,24 @@ def test_saving_the_edit_pop_up_unchanged_counts_as_an_approval(db):
     run = scenario(flow)
     assert db.execute("select decision from drafts where run_id = %s and position = 0", [run]).fetchone() == ("approved",)
     assert db.execute("select count(*) from style_notes where source = 'learned'").fetchone() == (0,)
+
+
+@needs_db
+def test_the_next_draft_is_written_while_the_card_waits(db):
+    slack = FakeSlack()
+
+    async def flow():
+        deps = fake_deps(slack)
+        run = await outreach_runner.start(await leadgen_run(), "repA", "U1", "C1", "100.0", deps=deps)
+        await outreach_runner._finish_prefetch(run)
+        ready = db.execute("select position, shown_at is null from drafts where run_id = %s order by position",
+                           [run]).fetchall()
+        await click(run, "approve", deps)  # card 2 uses the prefetched draft: no new Claude call for it
+        return run, ready
+
+    run, ready = scenario(flow)
+    assert ready == [(0, False), (1, True)]  # card 1 shown, draft 2 waiting unseen
+    rows = db.execute("select position, shown_at is not null from drafts where run_id = %s order by position",
+                      [run]).fetchall()
+    assert rows == [(0, True), (1, True), (2, False)]  # card 2 shown; draft 3 prefetched
+    assert db.execute("select discarded_drafts from runs where id = %s", [run]).fetchone() == (0,)
