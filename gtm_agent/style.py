@@ -217,27 +217,34 @@ def without_buttons(payload: dict) -> list[dict]:
     return [b for b in payload["message"].get("blocks", []) if b.get("type") != "actions"]
 
 
-async def run_from_slack(where: dict, user_id: str, op: Callable[[], Awaitable[dict]],
+async def run_from_slack(where: dict, user_id: str, op: Callable[[], Awaitable[dict]], working: str,
                          freeze: list[dict] | None = None) -> None:
-    """Background job for a click or pop-up: do the change and post the new card below.
+    """Background job for a click or pop-up: acknowledge at once, do the change, show the new card.
 
-    freeze: the clicked card's blocks without buttons (direct clicks); pop-ups leave the card as is,
-    since the person may have cancelled one and come back to it.
+    A "⏳ working…" message is posted right away and then replaced by the new card (or the error),
+    so there's never a silent wait. freeze: the clicked card's blocks without buttons (direct
+    clicks); pop-ups leave the card as is, since the person may cancel one and come back to it.
     """
+    channel, thread_ts = where["channel"], where["thread_ts"]
     if freeze is not None:
-        await slack_api.update_message(where["channel"], where["message_ts"],
-                                       payload_text(freeze), freeze)
-    run = await repo.start_run(where["rep"], user_id, where["channel"], where["thread_ts"], job="style")
+        await slack_api.update_message(channel, where["message_ts"], payload_text(freeze), freeze)
+    status_ts = await slack_api.post_message(channel, thread_ts, f"⏳ {working}",
+                                             [{"type": "context", "elements": [{"type": "mrkdwn", "text": f"⏳ {working}"}]}])
+    run = await repo.start_run(where["rep"], user_id, channel, thread_ts, job="style")
     status = "succeeded"
     try:
         version = await op()
         await repo.mark_style(run, version.get("cost_usd", 0))
-        await post_card(where["channel"], where["thread_ts"], where["rep"], version)
+        text, blocks = card(where["rep"], version)
     except Exception as error:  # say what went wrong in the thread
         status = "failed"
-        message = str(error) if isinstance(error, StyleError) else f"Sorry, the style notes change failed: {error}"
+        text = str(error) if isinstance(error, StyleError) else f"Sorry, the style notes change failed: {error}"
+        blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": text}}]
         print("Style error:", repr(error), flush=True)
-        await post_to_slack(where["channel"], where["thread_ts"], message)
+    if status_ts:
+        await slack_api.update_message(channel, status_ts, text, blocks)
+    else:
+        await post_to_slack(channel, thread_ts, text, blocks)
     await repo.finish_run(run, status)
 
 
@@ -297,7 +304,7 @@ async def handle_seed_template(payload: dict, background: BackgroundTasks) -> No
     if click is not None:
         rep, where = click
         background.add_task(run_from_slack, where, payload["user"]["id"], lambda: seed(rep, "template"),
-                            without_buttons(payload))
+                            f"Starting {rep}'s style notes from the template…", without_buttons(payload))
 
 
 @on_submit("style_seed")
@@ -307,7 +314,9 @@ async def handle_seed_submit(payload: dict, background: BackgroundTasks) -> None
         return
     text = payload["view"]["state"]["values"]["text"]["text"]["value"] or ""
     source = where.pop("source")
-    background.add_task(run_from_slack, where, payload["user"]["id"], lambda: seed(where["rep"], source, text))
+    what = "the emails you pasted" if source == "emails" else "your description"
+    background.add_task(run_from_slack, where, payload["user"]["id"], lambda: seed(where["rep"], source, text),
+                        f"Writing {where['rep']}'s style notes from {what} (about 10 seconds)…")
 
 
 @on_action("style_edit")
@@ -336,7 +345,7 @@ async def handle_edit_submit(payload: dict, background: BackgroundTasks) -> None
     notes = values["notes"]["text"]["value"] or ""
     locked = values["locked"]["text"]["value"] or ""
     background.add_task(run_from_slack, where, payload["user"]["id"],
-                        lambda: save_manual(where["rep"], notes, locked))
+                        lambda: save_manual(where["rep"], notes, locked), f"Saving {where['rep']}'s edits…")
 
 
 @on_action("style_undo")
@@ -345,4 +354,4 @@ async def handle_undo(payload: dict, background: BackgroundTasks) -> None:
     if click is not None:
         rep, where = click
         background.add_task(run_from_slack, where, payload["user"]["id"], lambda: undo(rep),
-                            without_buttons(payload))
+                            "Undoing the last change…", without_buttons(payload))

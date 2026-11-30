@@ -68,7 +68,7 @@ async def load_rep(state: OutreachState, config: RunnableConfig) -> dict:
 
 async def ask_to_seed(state: OutreachState, config: RunnableConfig) -> dict:
     deps = _deps(config)
-    await deps.ask_to_seed(state["channel"], state["thread_ts"], state["rep"])
+    await deps.ask_to_seed(state["channel"], state["thread_ts"], state["rep"], state.get("card_ts"))
     await deps.finish(state["run_id"], "succeeded")
     return {}
 
@@ -80,8 +80,8 @@ async def pick_leads(state: OutreachState, config: RunnableConfig) -> dict:
     no_email = len(leads) - len(with_email)
     await deps.set_counts(state["run_id"], len(with_email), no_email)
     if not with_email:
-        await deps.post(state["channel"], state["thread_ts"],
-                        f"None of these {len(leads)} leads has an email, so there's nothing to draft.")
+        await deps.say(state["channel"], state["thread_ts"], state.get("card_ts"),
+                       f"None of these {len(leads)} leads has an email, so there's nothing to draft.")
         await deps.finish(state["run_id"], "succeeded")
     return {"leads": with_email, "no_email": no_email, "position": 0}
 

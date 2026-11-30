@@ -166,7 +166,7 @@ def slack(monkeypatch):
     calls = {"update": [], "modal": [], "post": []}
 
     async def update(channel, ts, text, blocks=None):
-        calls["update"].append((ts, [b["type"] for b in blocks or []]))
+        calls["update"].append((ts, [b["type"] for b in blocks or []], text))
 
     async def modal(trigger_id, view):
         calls["modal"].append(view)
@@ -174,7 +174,12 @@ def slack(monkeypatch):
     async def post(channel, thread_ts, text, blocks=None):
         calls["post"].append(text)
 
+    async def post_message(channel, thread_ts, text, blocks):
+        calls["post"].append(text)
+        return "status.1"
+
     monkeypatch.setattr(style.slack_api, "update_message", update)
+    monkeypatch.setattr(style.slack_api, "post_message", post_message)
     monkeypatch.setattr(style.slack_api, "open_modal", modal)
     monkeypatch.setattr(style, "post_to_slack", post)
     app = FastAPI()
@@ -226,9 +231,12 @@ def test_template_and_undo_buttons_change_the_notes_and_record_a_style_run(slack
 
     monkeypatch.setattr(style, "run_from_slack", with_open_pool)
     send(slack, style_click("style_seed_template"))
-    assert slack.calls["update"] == [("200.0", ["section"])]  # the used card loses its buttons
-    assert slack.calls["post"] == ["repA's style notes · v1 · seed · starter template"]
+    used, done = slack.calls["update"]
+    assert used[:2] == ("200.0", ["section"])  # the used card loses its buttons
+    assert slack.calls["post"] == ["⏳ Starting repA's style notes from the template…"]  # acknowledged at once
+    assert done == ("status.1", ["context", "section", "actions"],
+                    "repA's style notes · v1 · seed · starter template")  # …then replaced by the card
     send(slack, style_click("style_undo"))
-    assert slack.calls["post"][-1] == "There's no earlier version of repA's style notes to go back to."
+    assert slack.calls["update"][-1][2] == "There's no earlier version of repA's style notes to go back to."
     runs = db.execute("select job, rep, actor_slack_user_id, status from runs order by id").fetchall()
     assert runs == [("style", "repA", "U123", "succeeded"), ("style", "repA", "U123", "failed")]

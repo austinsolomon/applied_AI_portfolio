@@ -186,7 +186,8 @@ def test_no_style_notes_asks_the_rep_to_seed_first(db):
         return run
 
     run = scenario(flow)
-    assert slack.cards == [] and "has no style notes yet" in slack.posts[0]
+    assert slack.cards[0][0].startswith("⏳ Starting outreach for repA")  # acknowledged at once
+    assert "has no style notes yet" in slack.cards[-1][1][0]["text"]["text"]  # …then the seed prompt
     assert db.execute("select status from runs where id = %s", [run]).fetchone() == ("succeeded",)
 
 
@@ -227,3 +228,19 @@ def test_draft_outreach_button_only_for_saved_runs_with_emails():
 def test_edit_distance():
     assert edit_distance("same", "same") == 0
     assert 0 < edit_distance("Hi there, long draft.", "Hi, short.") < 1
+
+
+@needs_db
+def test_a_second_click_on_draft_outreach_does_not_start_a_second_batch(db):
+    slack = FakeSlack()
+
+    async def flow():
+        deps = fake_deps(slack)
+        parent = await leadgen_run()
+        first = await outreach_runner.start(parent, "repA", "U1", "C1", "100.0", deps=deps)
+        second = await outreach_runner.start(parent, "repA", "U1", "C1", "100.0", deps=deps)
+        return first, second
+
+    first, second = scenario(flow)
+    assert first is not None and second is None
+    assert "already has a draft card open" in slack.posts[-1]

@@ -70,11 +70,20 @@ class Deps:
     async def update_card(self, channel: str, ts: str, text: str, blocks: list[dict]) -> None:
         await self._update_message(channel, ts, text, blocks)
 
-    async def ask_to_seed(self, channel: str, thread_ts: str, rep: str) -> None:
+    async def say(self, channel: str, thread_ts: str, card_ts: str | None, text: str,
+                  blocks: list[dict] | None = None) -> None:
+        """Replace the placeholder card with a message (or post it, if there's no card)."""
+        blocks = blocks or [{"type": "section", "text": {"type": "mrkdwn", "text": text}}]
+        if card_ts:
+            await self.update_card(channel, card_ts, text, blocks)
+        else:
+            await self.post(channel, thread_ts, text, blocks)
+
+    async def ask_to_seed(self, channel: str, thread_ts: str, rep: str, card_ts: str | None = None) -> None:
         text, blocks = style.card(rep, None)
         blocks[0]["text"]["text"] = (f"*{rep} has no style notes yet,* so there's nothing to write the drafts from. "
-                                     "Start them here, then click *Draft outreach* again:")
-        await self.post(channel, thread_ts, text, blocks)
+                                     "Start them here, then click *Draft outreach* on the leads table again:")
+        await self.say(channel, thread_ts, card_ts, text, blocks)
 
     async def save_learned(self, rep: str, notes: str, locked: str, reason: str, draft_id: int, cost: float) -> None:
         await repo.add_learned_version(rep, notes, locked, reason, draft_id, cost)
@@ -121,12 +130,22 @@ async def start(parent_run_id: int, rep: str, actor: str | None, channel: str, t
     if not pool.ready() or pool.checkpointer() is None:
         await deps.post(channel, thread_ts, "Outreach needs the database, and it isn't connected right now.")
         return None
+    if await repo.open_outreach(parent_run_id, rep):
+        await deps.post(channel, thread_ts, f"{rep} already has a draft card open for these leads in this "
+                                            "thread; carry on there.")
+        return None
     run_id = await repo.start_outreach(request_run_id, parent_run_id, rep, actor, channel, thread_ts)
     if run_id is None:
         return None
+    # Acknowledge at once: this message becomes the card (or the "seed your notes" prompt).
+    working = f"⏳ Starting outreach for {rep}: reading the first lead's website and writing a draft…"
+    card_ts = await deps.post_card(channel, thread_ts, working,
+                                   [{"type": "context", "elements": [{"type": "mrkdwn", "text": working}]}])
+    if card_ts:
+        await repo.set_card_ts(run_id, card_ts)
     async with _locks.setdefault(run_id, asyncio.Lock()):
         await _run(run_id, {"run_id": run_id, "parent_run_id": parent_run_id, "rep": rep, "channel": channel,
-                            "thread_ts": thread_ts}, channel, thread_ts, deps)
+                            "thread_ts": thread_ts, "card_ts": card_ts}, channel, thread_ts, deps)
     return run_id
 
 
@@ -171,10 +190,8 @@ async def handle_start(payload: dict, background: BackgroundTasks) -> None:
     user = payload["user"]["id"]
     if parent is None or not style.may_act_as(user, parent["rep"]):
         return
-    message = payload["message"]
-    kept = [b for b in message.get("blocks", []) if b.get("type") != "actions"]
-    background.add_task(slack_api.update_message, payload["channel"]["id"], message["ts"],
-                        message.get("text", "Leads"), kept)  # the table stays; its button goes
+    # The button stays on the table (e.g. to try again after seeding style notes); start() refuses
+    # a second batch while one for these leads is still open.
     background.add_task(start, parent["id"], parent["rep"], user, parent["channel"], parent["thread_ts"])
 
 
