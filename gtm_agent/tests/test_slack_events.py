@@ -212,3 +212,32 @@ def test_persona_word_alone_asks_what_to_do(client):
     client.post("/slack/events", content=body, headers=signed_headers(body))
     assert client.calls["prompts"] == []
     assert client.calls["posts"] == [("C1", "111.222", "Acting as repB. What should I do?")]
+
+
+# ---------- thread memory ----------
+
+def test_reply_in_a_thread_gets_the_threads_history(client, monkeypatch):
+    seen = []
+
+    async def fake_thread_prompt(prompt, channel, thread_ts, current_ts):
+        seen.append((prompt, channel, thread_ts, current_ts))
+        return "Conversation so far…\n\nNew message: " + prompt
+
+    monkeypatch.setattr(slack_events, "thread_prompt", fake_thread_prompt)
+    body = mention("<@U0BOT> only exa, add another 5", event_id="Ev20", ts="104.0", thread_ts="100.0")
+    client.post("/slack/events", content=body, headers=signed_headers(body))
+    assert seen == [("only exa, add another 5", "C1", "100.0", "104.0")]
+    assert client.calls["prompts"] == ["Conversation so far…\n\nNew message: only exa, add another 5"]
+
+
+def test_a_new_message_starts_fresh(client, monkeypatch):
+    seen = []
+
+    async def fake_thread_prompt(*args):
+        seen.append(args)
+        return "should not be used"
+
+    monkeypatch.setattr(slack_events, "thread_prompt", fake_thread_prompt)
+    body = mention("<@U0BOT> find dentists in Denver", event_id="Ev21")
+    client.post("/slack/events", content=body, headers=signed_headers(body))
+    assert seen == [] and client.calls["prompts"] == ["find dentists in Denver"]
