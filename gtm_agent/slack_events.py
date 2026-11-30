@@ -25,6 +25,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse, Response
 
 from request_context import persona, slack_thread
+from slack_history import thread_prompt
 
 router = APIRouter()
 
@@ -164,9 +165,16 @@ async def run_agent(prompt: str) -> str:
     return (final or "\n".join(texts)).strip() or "(no answer)"
 
 
-async def handle_message(prompt: str, channel: str, thread_ts: str, acting_as: str = "admin") -> None:
-    """Background job: acknowledge in the thread, run the agent, post the answer."""
+async def handle_message(prompt: str, channel: str, thread_ts: str, acting_as: str = "admin",
+                         message_ts: str | None = None) -> None:
+    """Background job: acknowledge in the thread, run the agent, post the answer.
+
+    message_ts is set when the message is a reply inside an existing thread: the agent then also
+    gets the thread's earlier messages (slack_history.py), so follow-ups can refer back.
+    """
     await post_to_slack(channel, thread_ts, "I'm on it...running" + ("" if acting_as == "admin" else f" (as {acting_as})"))
+    if message_ts:
+        prompt = await thread_prompt(prompt, channel, thread_ts, message_ts)
     # Tools that hand off to a graph (gtm_tools.leadgen) read these to know where to post and for whom.
     slack_thread.set((channel, thread_ts))
     persona.set(acting_as)
@@ -220,5 +228,7 @@ async def slack_events(request: Request, background: BackgroundTasks):
     if not prompt:
         background.add_task(post_to_slack, channel, thread_ts, f"Acting as {acting_as}. What should I do?")
         return Response(status_code=200)
-    background.add_task(handle_message, prompt, channel, thread_ts, acting_as)
+    # A reply inside an existing thread gets the thread's history; a new message starts fresh.
+    in_thread = bool(event.get("thread_ts")) and event.get("thread_ts") != event.get("ts")
+    background.add_task(handle_message, prompt, channel, thread_ts, acting_as, event["ts"] if in_thread else None)
     return Response(status_code=200)
