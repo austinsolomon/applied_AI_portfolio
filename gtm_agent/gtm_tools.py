@@ -23,7 +23,7 @@ from claude_agent_sdk import tool
 from pydantic import BaseModel, Field
 
 from db import repo
-from request_context import persona, run_id, slack_thread
+from request_context import persona, reply, run_id, slack_thread
 
 HERE = Path(__file__).resolve().parent
 for graphs_dir in (HERE / "gtm_agent_graphs", HERE.parent / "gtm_agent_graphs"):
@@ -169,8 +169,8 @@ WHEN TO USE: anything about style notes or how the rep's emails should sound: "s
   notes" (show), "here's how I write: …" or pasted emails (seed), "make my emails shorter" (change),
   "lock: always sign off with 'Best, A'" (lock), "undo my last style change" (undo).
 DO NOT: write or rewrite the notes yourself, or repeat them in your answer.
-RETURNS: once done. It posts the notes card (with Edit / Undo buttons) in this thread itself, so
-  reply with one short line, or nothing more than the result it returns."""
+RETURNS: once done. It posts the notes card (with Edit / Undo buttons) in this thread itself, and
+  the card is the whole reply: your closing text is not shown, so keep it to a word."""
 
 
 def create_style_tool(post: Callable | None = None):
@@ -203,6 +203,8 @@ def create_style_tool(post: Callable | None = None):
             await repo.mark_style(run_id.get(), version["cost_usd"])
         text_line, blocks = style.card(rep, version)
         await (post or default_post())(*thread, text_line, blocks)
+        if (state := reply.get()) is not None:
+            state["posted"] = True  # the card is the reply; the agent's closing line isn't posted
         return text_result(f"Posted in the thread: {text_line}")
 
     return tool("style", STYLE_DESCRIPTION, StyleInput.model_json_schema())(style_tool)

@@ -19,3 +19,8 @@ run_id: ContextVar[int | None] = ContextVar("run_id", default=None)
 
 # What the agent run cost, filled in by slack_events.run_agent from the SDK's final message.
 run_usage: ContextVar[dict | None] = ContextVar("run_usage", default=None)
+
+# Set by handle_message to a fresh dict per run. A tool that posts the run's whole reply itself (the
+# style card) sets reply["posted"] = True, and the agent's own closing text is then not posted.
+# A dict, not a bool: tools run in child tasks, and only a shared object carries the change back.
+reply: ContextVar[dict | None] = ContextVar("reply", default=None)

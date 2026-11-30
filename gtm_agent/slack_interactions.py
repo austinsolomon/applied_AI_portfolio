@@ -79,4 +79,3 @@ async def slack_interactions(request: Request, background: BackgroundTasks):
     if handler is None:
         return Response(status_code=200)  # unknown or stale button: nothing to do
     return (await handler(payload, background)) or Response(status_code=200)
-

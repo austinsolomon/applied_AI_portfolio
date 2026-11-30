@@ -25,7 +25,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse, Response
 
 from db import repo
-from request_context import persona, run_id, run_usage, slack_thread
+from request_context import persona, reply, run_id, run_usage, slack_thread
 from slack_history import thread_prompt
 
 router = APIRouter()
@@ -187,6 +187,7 @@ async def handle_message(prompt: str, channel: str, thread_ts: str, acting_as: s
     # One runs row per request (no-op without a database); a handoff tool may change its job.
     run_id.set(await repo.start_run(acting_as, user_id, channel, thread_ts))
     run_usage.set(None)
+    reply.set(posted := {})
     status = "succeeded"
     try:
         answer = await run_agent(prompt)
@@ -197,7 +198,8 @@ async def handle_message(prompt: str, channel: str, thread_ts: str, acting_as: s
     usage = run_usage.get() or {}
     await repo.finish_run(run_id.get(), status, usage.get("cost_usd", 0), usage.get("tokens_in", 0),
                           usage.get("tokens_out", 0))
-    await post_to_slack(channel, thread_ts, answer)
+    if status == "failed" or not posted.get("posted"):  # a card already answered: skip the echo
+        await post_to_slack(channel, thread_ts, answer)
 
 
 @router.post("/slack/events")
