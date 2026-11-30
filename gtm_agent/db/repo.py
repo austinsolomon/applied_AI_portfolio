@@ -312,3 +312,11 @@ async def thread_rep(channel: str, thread_ts: str) -> str | None:
     row = await _row("select rep from runs where channel = %s and thread_ts = %s order by id desc limit 1",
                      [channel, thread_ts])
     return row["rep"] if row else None
+
+
+async def batch_drafts(run_id: int) -> list[dict]:
+    """Every draft of a batch with its lead, in order: the summary table."""
+    return await _rows("""select d.position, l.name, l.email, d.subject, d.final_subject, d.decision,
+                                 d.style_version, d.shown_at
+                          from drafts d join leads l on l.id = d.lead_id
+                          where d.run_id = %s order by d.position""", [run_id])
