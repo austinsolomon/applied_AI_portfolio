@@ -37,6 +37,11 @@ else
   echo "No database yet (no DATABASE_URL secret): deploying without one"
 fi
 
+# The weekly scorecard's token, once one_time_setup/gcp/scorecard_schedule.sh has created it.
+if gcloud secrets describe SCORECARD_TOKEN >/dev/null 2>&1; then
+  SECRETS="${SECRETS},SCORECARD_TOKEN=SCORECARD_TOKEN:latest"
+fi
+
 # --quiet: never stop to ask a question, so the same command works in GitHub Actions.
 # --allow-unauthenticated: Slack must be able to call the URL; the Slack route checks Slack's
 #   signature on every request, and there is no other route besides /health.
@@ -57,7 +62,7 @@ gcloud run deploy "$SERVICE" \
   --cpu 1 \
   --memory 2Gi \
   --timeout 900 \
-  --set-env-vars "MODEL=claude-sonnet-5-5,ALLOWED_SLACK_USER_IDS=${ALLOWED_SLACK_USER_IDS:-}" \
+  --set-env-vars "^|^MODEL=claude-sonnet-5-5|ALLOWED_SLACK_USER_IDS=${ALLOWED_SLACK_USER_IDS:-}|ADMIN_SLACK_USER_IDS=${ADMIN_SLACK_USER_IDS:-}" \
   --set-secrets "$SECRETS" \
   ${DB_FLAGS[@]+"${DB_FLAGS[@]}"}
 

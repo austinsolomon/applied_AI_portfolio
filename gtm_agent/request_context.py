@@ -24,3 +24,6 @@ run_usage: ContextVar[dict | None] = ContextVar("run_usage", default=None)
 # style card) sets reply["posted"] = True, and the agent's own closing text is then not posted.
 # A dict, not a bool: tools run in child tasks, and only a shared object carries the change back.
 reply: ContextVar[dict | None] = ContextVar("reply", default=None)
+
+# The Slack user who typed the message (for admin-only tools such as the scorecard).
+actor: ContextVar[str | None] = ContextVar("actor", default=None)

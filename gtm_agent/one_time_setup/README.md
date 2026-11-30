@@ -165,6 +165,19 @@ Cards with buttons (style notes, outreach drafts) need Slack's Interactivity:
 4. Check it with the real flow: `@gtm-agent repA show my style notes` posts a card with buttons;
    **Describe** opens a pop-up, and saving it posts repA's first style notes.
 
+## Weekly scorecard (once)
+
+The scorecard (volume, usage, quality, time saved, outcomes, cost, learning by style version) can be
+asked for any time with `@gtm-agent scorecard` (admins only). To also get it as a DM every Monday:
+
+1. GitHub → Settings → Secrets and variables → Actions → Variables: add `ADMIN_SLACK_USER_IDS` =
+   your Slack member ID (Slack → your profile → ⋯ → Copy member ID). Without it the DM goes to
+   `ALLOWED_SLACK_USER_IDS`.
+2. Run `PROJECT_ID=applied-ai-portfolio gtm_agent/one_time_setup/gcp/scorecard_schedule.sh`
+   (Cloud Scheduler job, Mondays 8:41 Pacific; `TIME_ZONE` / `SCHEDULE` change it).
+3. Re-run the latest "GTM agent" deploy, so the bot gets the token and the admin ID.
+4. Test: `gcloud scheduler jobs run gtm-agent-weekly-scorecard --location us-central1` → DM.
+
 ## Automatic deploys from GitHub (after the first manual deploy)
 
 Once this is set up, nobody deploys from a laptop. Merging a pull request that changes
