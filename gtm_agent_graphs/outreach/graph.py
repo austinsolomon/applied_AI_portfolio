@@ -20,8 +20,10 @@
        ▼                                     │ no
     summary ─▶ END  ◀────────────────────────┘
 
-One draft per lead, written just before its card with the latest notes, so an edit's learning
-shapes every later draft. Back goes one step: the current (undecided) draft is dropped, the
+One draft per lead, written with the latest notes, so an edit's learning shapes every later draft.
+While a card waits, the next lead's draft is written in the background (the prefetch, started by
+gtm_agent/outreach_runner.py), so Approve and Skip show the next card at once; after an edit
+that prefetched draft is outdated, and draft_next discards and rewrites it. Back goes one step: the current (undecided) draft is dropped, the
 previous card reopens, and if that draft had been edited, the version learned from it is undone
 (a re-edit learns again). The batch's state lives in LangGraph's Postgres checkpointer, keyed by
 the outreach run id (thread_id), so a card can wait for hours and survives restarts.
@@ -88,11 +90,18 @@ async def pick_leads(state: OutreachState, config: RunnableConfig) -> dict:
     return {"leads": with_email, "no_email": no_email, "position": 0}
 
 
-async def _write(state: OutreachState, deps, position: int, style: dict) -> dict:
-    """The draft at this position: the saved one (e.g. resumed after a crash), or a new one."""
+async def write_draft_at(state: OutreachState, deps, position: int, style: dict) -> dict:
+    """The draft for this position, written with the given style notes.
+
+    A saved draft is reused (the prefetch wrote it, or the batch resumed after a crash) unless it
+    is still undecided and was written with older notes, e.g. a prefetch made before an edit taught
+    the notes something: that one is discarded (counted in runs.discarded_drafts) and rewritten.
+    """
     existing = await deps.get_draft(state["run_id"], position)
-    if existing:
+    if existing and (existing.get("decision") or existing["style_version"] == style["version"]):
         return existing
+    if existing:
+        await deps.discard_draft(state["run_id"], existing["id"])
     lead = state["leads"][position]
     homepage = await deps.fetch_homepage(lead.get("website"))
     email, cost = await write_draft(lead, style["notes"], style["locked_rules"], homepage, deps.write)
@@ -103,7 +112,7 @@ async def _write(state: OutreachState, deps, position: int, style: dict) -> dict
 async def draft_next(state: OutreachState, config: RunnableConfig) -> dict:
     deps = _deps(config)
     style = await deps.current_style(state["rep"])
-    return {"draft": await _write(state, deps, state["position"], style)}
+    return {"draft": await write_draft_at(state, deps, state["position"], style)}
 
 
 BULK_AT_ONCE = 3  # drafts written side by side by "Approve all"
@@ -118,7 +127,7 @@ async def approve_rest(state: OutreachState, config: RunnableConfig) -> dict:
 
     async def one(position: int) -> None:
         async with gate:
-            draft = await _write(state, deps, position, style)
+            draft = await write_draft_at(state, deps, position, style)
             await deps.record_decision(draft["id"], "approved", draft["subject"], draft["first_body"], 0)
 
     await asyncio.gather(*(one(p) for p in range(state["position"] + 1, len(state["leads"]))))
