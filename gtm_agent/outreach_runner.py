@@ -61,6 +61,7 @@ class Deps:
     discard_draft = staticmethod(repo.discard_draft)
     decision_counts = staticmethod(repo.decision_counts)
     learned_count = staticmethod(repo.learned_count)
+    unreviewed = staticmethod(repo.unreviewed_count)
     add_run_cost = staticmethod(repo.add_run_cost)
     finish = staticmethod(repo.finish_outreach)
 
@@ -196,7 +197,8 @@ async def handle_start(payload: dict, background: BackgroundTasks) -> None:
 
 
 NOTES = {"approve": "Approved ✓ · writing the next draft…", "skip": "Skipped · writing the next draft…",
-         "back": "← Going back to the previous draft…"}
+         "back": "← Going back to the previous draft…",
+         "approve_all": "Approving all · writing and approving the remaining drafts (about a minute)…"}
 
 
 async def _click(payload: dict) -> tuple[int, dict, dict] | None:
@@ -223,7 +225,7 @@ async def _apply(run_id: int, channel: str, card_ts: str, note_blocks: list[dict
     await resume(run_id, decision)
 
 
-for _action in ("approve", "skip", "back"):
+for _action in ("approve", "skip", "back", "approve_all"):
     def _make(action: str):
         async def handler(payload: dict, background: BackgroundTasks) -> None:
             decided = await _decide(payload, action)

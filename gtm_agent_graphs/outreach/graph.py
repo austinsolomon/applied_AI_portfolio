@@ -15,6 +15,7 @@
        ├─ back ─────────── previous card reopens ───────────┤   │
        ├─ edit ─▶ learn_style (new style version) ─┐        │   │
        ├─ approve / skip ──────────────────────────┤        │   │
+       ├─ approve all ─▶ approve_rest (draft + approve every remaining lead) ─▶ summary
        │                                more leads? ─ yes ──────┘
        ▼                                     │ no
     summary ─▶ END  ◀────────────────────────┘
@@ -29,6 +30,7 @@ Everything outside the graph (database, Slack, Claude) comes in as config["confi
 an object with the methods used below (gtm_agent/outreach.py builds it; tests pass fakes).
 """
 
+import asyncio
 from difflib import SequenceMatcher
 from typing import TypedDict
 
@@ -86,19 +88,41 @@ async def pick_leads(state: OutreachState, config: RunnableConfig) -> dict:
     return {"leads": with_email, "no_email": no_email, "position": 0}
 
 
-async def draft_next(state: OutreachState, config: RunnableConfig) -> dict:
-    deps = _deps(config)
-    position = state["position"]
-    existing = await deps.get_draft(state["run_id"], position)  # e.g. resumed after a crash
+async def _write(state: OutreachState, deps, position: int, style: dict) -> dict:
+    """The draft at this position: the saved one (e.g. resumed after a crash), or a new one."""
+    existing = await deps.get_draft(state["run_id"], position)
     if existing:
-        return {"draft": existing}
+        return existing
     lead = state["leads"][position]
-    style = await deps.current_style(state["rep"])
     homepage = await deps.fetch_homepage(lead.get("website"))
     email, cost = await write_draft(lead, style["notes"], style["locked_rules"], homepage, deps.write)
-    draft = await deps.save_draft(state["run_id"], lead["id"], position, style["version"], email.detail,
-                                  email.subject, email.body, cost)
-    return {"draft": draft}
+    return await deps.save_draft(state["run_id"], lead["id"], position, style["version"], email.detail,
+                                 email.subject, email.body, cost)
+
+
+async def draft_next(state: OutreachState, config: RunnableConfig) -> dict:
+    deps = _deps(config)
+    style = await deps.current_style(state["rep"])
+    return {"draft": await _write(state, deps, state["position"], style)}
+
+
+BULK_AT_ONCE = 3  # drafts written side by side by "Approve all"
+
+
+async def approve_rest(state: OutreachState, config: RunnableConfig) -> dict:
+    """"Approve all": every remaining lead gets a draft (latest notes, a few at a time), approved
+    without review. They're never shown, so shown_at stays empty and the scorecard can tell them apart."""
+    deps = _deps(config)
+    style = await deps.current_style(state["rep"])
+    gate = asyncio.Semaphore(BULK_AT_ONCE)
+
+    async def one(position: int) -> None:
+        async with gate:
+            draft = await _write(state, deps, position, style)
+            await deps.record_decision(draft["id"], "approved", draft["subject"], draft["first_body"], 0)
+
+    await asyncio.gather(*(one(p) for p in range(state["position"] + 1, len(state["leads"]))))
+    return {}
 
 
 async def show_card(state: OutreachState, config: RunnableConfig) -> dict:
@@ -141,8 +165,10 @@ async def record_decision(state: OutreachState, config: RunnableConfig) -> dict:
         if previous.get("decision") == "edited":
             await deps.undo_learning(state["rep"], previous)
         return {"position": position - 1, "draft": previous, "next": "show"}
-    if action == "approve":
+    if action in ("approve", "approve_all"):
         await deps.record_decision(draft["id"], "approved", draft["subject"], draft["first_body"], 0)
+        if action == "approve_all" and state["position"] + 1 < len(state["leads"]):
+            return {"next": "approve_rest"}
     elif action == "skip":
         await deps.record_decision(draft["id"], "skipped", None, None, 0)
     elif action == "edit":
@@ -183,8 +209,9 @@ async def summary(state: OutreachState, config: RunnableConfig) -> dict:
     counts = await deps.decision_counts(state["run_id"])
     style = await deps.current_style(state["rep"])
     learned = await deps.learned_count(state["run_id"])
+    unreviewed = await deps.unreviewed(state["run_id"])
     text = summary_text(state["rep"], counts, len(state["leads"]), state.get("no_email", 0),
-                        state.get("style_start", 0), style["version"] if style else 0, learned)
+                        state.get("style_start", 0), style["version"] if style else 0, learned, unreviewed)
     await deps.update_card(state["channel"], state["card_ts"], text,
                            [{"type": "section", "text": {"type": "mrkdwn", "text": text}}])
     await deps.finish(state["run_id"], "succeeded")
@@ -196,7 +223,8 @@ def build_graph(checkpointer=None):
     for name, node in [("load_rep", load_rep), ("ask_to_seed", ask_to_seed), ("pick_leads", pick_leads),
                        ("draft_next", draft_next), ("show_card", show_card),
                        ("wait_for_decision", wait_for_decision), ("record_decision", record_decision),
-                       ("learn_style", learn_style), ("advance", advance), ("summary", summary)]:
+                       ("learn_style", learn_style), ("approve_rest", approve_rest), ("advance", advance),
+                       ("summary", summary)]:
         graph.add_node(name, node)
     graph.add_edge(START, "load_rep")
     graph.add_conditional_edges("load_rep", lambda s: "pick_leads" if s["style_start"] else "ask_to_seed")
@@ -205,9 +233,11 @@ def build_graph(checkpointer=None):
     graph.add_edge("draft_next", "show_card")
     graph.add_edge("show_card", "wait_for_decision")
     graph.add_edge("wait_for_decision", "record_decision")
-    routes = {"show": "show_card", "learn": "learn_style", "draft": "advance", "summary": "summary"}
+    routes = {"show": "show_card", "learn": "learn_style", "draft": "advance", "summary": "summary",
+              "approve_rest": "approve_rest"}
     graph.add_conditional_edges("record_decision", lambda s: routes[s["next"]])
     graph.add_conditional_edges("learn_style", lambda s: routes[s["next"]])
     graph.add_edge("advance", "draft_next")
+    graph.add_edge("approve_rest", "summary")
     graph.add_edge("summary", END)
     return graph.compile(checkpointer=checkpointer)
