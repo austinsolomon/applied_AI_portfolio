@@ -4,7 +4,7 @@ The agent never picks steps. It hands over one request (what, where, which sourc
 and the graph decides which steps run. Both sources run side by side by default:
 
     route ─┬─▶ apify_configure ─▶ apify_run ─┐
-           │                                 ├─▶ dedupe ─▶ deliver ─▶ END
+           │                                 ├─▶ dedupe ─▶ save_leads ─▶ deliver ─▶ END
            ├─▶ exa_configure ───▶ exa_run ───┘
            │
            └─ no valid source ──────────────▶ dedupe
@@ -15,6 +15,7 @@ and the graph decides which steps run. Both sources run side by side by default:
   exa_configure    Exa step 1: the search query and settings (exa_source.py)
   exa_run          Exa step 2: one search; email and phone read from page text
   dedupe           one row per business: same email or same phone → merged (dedupe.py)
+  save_leads       record counts, costs and leads in the database (skipped without one)
   deliver          post the leads as a Slack table, tagged by source, in the thread
 
 Both lanes are two steps long, so LangGraph runs them in the same super-steps and dedupe runs
@@ -24,6 +25,7 @@ Outside services come in through the run's config, so tests pass fakes:
   config["configurable"]["apify_client"]  a function returning an Apify client
   config["configurable"]["exa_post"]      post(url, body) -> dict, an Exa API call
   config["configurable"]["post"]          async post(channel, thread_ts, text, blocks=None)
+  config["configurable"]["save"]          async save(state), optional: records the result
 """
 
 import asyncio
@@ -51,6 +53,7 @@ class LeadgenState(TypedDict, total=False):
     channel: str
     thread_ts: str
     persona: str  # the rep this run is for: admin, repA or repB
+    run_id: int | None  # the runs row recording this request (None without a database)
     # Filled in as the graph runs. `operator.add` means each node's list is appended, so every
     # source can add its leads, costs and errors.
     apify_config: ApifyRunConfig | None
@@ -131,6 +134,18 @@ def dedupe(state: LeadgenState) -> dict:
     return {"unique_leads": unique, "merged": merged}
 
 
+async def save_leads(state: LeadgenState, config: RunnableConfig) -> dict:
+    """Record the result (counts, costs, leads). A failure is a ⚠️ line; the table still posts."""
+    save = config["configurable"].get("save")
+    if save is None:
+        return {}
+    try:
+        await save(state)
+    except Exception as error:
+        return {"errors": [f"Couldn't save this run: {type(error).__name__}"]}
+    return {}
+
+
 async def deliver(state: LeadgenState, config: RunnableConfig) -> dict:
     """Post the leads as a table (or what went wrong) in the Slack thread the request came from."""
     text, blocks = format_leads(state.get("keyword", ""), state.get("location", ""), state.get("unique_leads", []),
@@ -148,6 +163,7 @@ def build_graph():
     graph.add_node("exa_configure", exa_configure)
     graph.add_node("exa_run", exa_run)
     graph.add_node("dedupe", dedupe)
+    graph.add_node("save_leads", save_leads)
     graph.add_node("deliver", deliver)
     graph.add_edge(START, "route")
     graph.add_conditional_edges("route", after_route, ["apify_configure", "exa_configure", "dedupe"])
@@ -155,7 +171,8 @@ def build_graph():
     graph.add_edge("exa_configure", "exa_run")
     graph.add_edge("apify_run", "dedupe")
     graph.add_edge("exa_run", "dedupe")
-    graph.add_edge("dedupe", "deliver")
+    graph.add_edge("dedupe", "save_leads")
+    graph.add_edge("save_leads", "deliver")
     graph.add_edge("deliver", END)
     return graph.compile()
 

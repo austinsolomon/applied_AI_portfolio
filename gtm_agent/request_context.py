@@ -13,3 +13,9 @@ slack_thread: ContextVar[tuple[str, str] | None] = ContextVar("slack_thread", de
 # The rep this run acts for: "admin" (default), "repA" or "repB". Set from the first word of the
 # admin's message ("@gtm-agent repA find dentists…"); see slack_events.split_persona.
 persona: ContextVar[str] = ContextVar("persona", default="admin")
+
+# The runs row recording this request (db/repo.py), or None without a database.
+run_id: ContextVar[int | None] = ContextVar("run_id", default=None)
+
+# What the agent run cost, filled in by slack_events.run_agent from the SDK's final message.
+run_usage: ContextVar[dict | None] = ContextVar("run_usage", default=None)
