@@ -277,8 +277,10 @@ def create_scorecard_tool(post: Callable | None = None):
         if not is_admin(actor.get() or ""):
             return text_result("The scorecard is for admins only.")
         days = min(max(inp.days or 7, 1), 90)
-        text_line, blocks = scorecard.card(await scorecard.gather(days))
-        await (post or default_post())(*thread, text_line, blocks)
+        text_line, main, learning = scorecard.card(await scorecard.gather(days))
+        send = post or default_post()
+        await send(*thread, text_line, main)
+        await send(*thread, "Learning by style version", learning)  # one table per Slack message
         if (state := reply.get()) is not None:
             state["posted"] = True
         return text_result(f"Posted in the thread: {text_line}")

@@ -117,67 +117,78 @@ def _cell(value) -> dict:
     return {"type": "raw_text", "text": str(value) if value not in (None, "") else "—"}
 
 
-def card(data: dict) -> tuple[str, list[dict]]:
-    """(notification text, blocks): the five pillars and cost as grids, learning as a table."""
+def _fill_pillars(metrics: list[tuple]) -> list[tuple]:
+    """Write the pillar on every row (a blank cell would show as "—"), so each row reads alone."""
+    filled, pillar = [], ""
+    for name, metric, value in metrics:
+        pillar = name or pillar
+        filled.append((pillar, metric, value))
+    return filled
+
+
+def card(data: dict) -> tuple[str, list[dict], list[dict]]:
+    """(notification text, metrics blocks, learning blocks).
+
+    Slack allows one table per message, so the card is two messages: every pillar and cost as one
+    table (Pillar · Metric · Value), then the learning-by-version table.
+    """
     leads, decided, reviewed = _num(data.get("leads")), _num(data.get("decided")), _num(data.get("reviewed"))
     saved = _num(data.get("lead_minutes")) + _num(data.get("draft_minutes")) - _num(data.get("review_seconds")) / 60
     good = _num(data.get("approved")) + _num(data.get("edited")) + _num(data.get("unreviewed"))
     title = f"GTM agent scorecard · last {data['days']} days"
     text = (f"{title}: {int(leads)} leads, {int(decided)} drafts decided, {_hours(max(saved, 0))} saved, "
             f"{_money(data.get('cost'))}")
-
-    def grid(heading: str, fields: list[tuple[str, object]]) -> list[dict]:
-        return [{"type": "section", "text": {"type": "mrkdwn", "text": f"*{heading}*"}},
-                {"type": "section", "fields": [{"type": "mrkdwn", "text": f"*{name}*\n{value}"}
-                                               for name, value in fields]}]
-
     usage = ", ".join(f"{r['rep']} {r['requests']}" for r in data.get("by_rep", [])) or "—"
     median = data.get("median_seconds")
-    blocks = [{"type": "header", "text": {"type": "plain_text", "text": title}}]
-    blocks += grid("Volume", [("Leadgen runs", data.get("leadgen_runs", 0)), ("Leads sourced", int(leads)),
-                              ("Outreach batches", data.get("batches", 0)), ("Drafts written", data.get("written", 0))])
-    blocks += grid("Usage", [("Requests", data.get("requests", 0)), ("Active reps", data.get("active_reps", 0)),
-                             ("By rep", usage)])
-    blocks += grid("Quality (reviewed drafts)", [
-        ("Approved", f"{data.get('approved', 0)} · {_pct(data.get('approved'), reviewed)}"),
-        ("Edited", f"{data.get('edited', 0)} · {_pct(data.get('edited'), reviewed)}"),
-        ("Skipped", f"{data.get('skipped', 0)} · {_pct(data.get('skipped'), reviewed)}"),
-        ("Avg edit size", f"{_num(data.get('edit_size')):.0%}" if data.get("edit_size") is not None else "—"),
-        ("Median time to decide", f"{_num(median):.0f} s" if median is not None else "—"),
-        ("Approved without review", data.get("unreviewed", 0)),
-        ("Reopened with Back", data.get("revised", 0)), ("Drafts discarded", data.get("discarded", 0)),
-    ])
-    blocks += grid("Time saved", [("Saved", _hours(max(saved, 0))),
-                                  ("Basis", f"{int(leads)} leads + {int(decided)} drafts × 5 min, minus review time")])
-    blocks += grid("Outcomes", [("Replies / meetings", "Not tracked yet: sending isn't built")])
-    blocks += grid("Cost", [("Total", _money(data.get("cost"))),
-                            ("Per lead", _money(_num(data.get("leadgen_cost")) / leads) if leads else "—"),
-                            ("Per approved or edited draft",
-                             _money(_num(data.get("outreach_cost")) / good) if good else "—")])
-    blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": (
+    metrics = [
+        ("Volume", "Leadgen runs", data.get("leadgen_runs", 0)), ("", "Leads sourced", int(leads)),
+        ("", "Outreach batches", data.get("batches", 0)), ("", "Drafts written", data.get("written", 0)),
+        ("Usage", "Requests", data.get("requests", 0)), ("", "Active reps", data.get("active_reps", 0)),
+        ("", "By rep", usage),
+        ("Quality", "Approved (reviewed)", f"{data.get('approved', 0)} · {_pct(data.get('approved'), reviewed)}"),
+        ("", "Edited", f"{data.get('edited', 0)} · {_pct(data.get('edited'), reviewed)}"),
+        ("", "Skipped", f"{data.get('skipped', 0)} · {_pct(data.get('skipped'), reviewed)}"),
+        ("", "Avg edit size", f"{_num(data.get('edit_size')):.0%}" if data.get("edit_size") is not None else "—"),
+        ("", "Median time to decide", f"{_num(median):.0f} s" if median is not None else "—"),
+        ("", "Approved without review", data.get("unreviewed", 0)),
+        ("", "Reopened with Back", data.get("revised", 0)), ("", "Drafts discarded", data.get("discarded", 0)),
+        ("Time saved", "Saved", _hours(max(saved, 0))),
+        ("", "Basis", f"{int(leads)} leads + {int(decided)} drafts × 5 min − review time"),
+        ("Outcomes", "Replies / meetings", "Not tracked yet: sending isn't built"),
+        ("Cost", "Total", _money(data.get("cost"))),
+        ("", "Per lead", _money(_num(data.get("leadgen_cost")) / leads) if leads else "—"),
+        ("", "Per approved or edited draft", _money(_num(data.get("outreach_cost")) / good) if good else "—"),
+    ]
+    main = [{"type": "header", "text": {"type": "plain_text", "text": title}},
+            {"type": "table", "rows": [[_cell(h) for h in ("Pillar", "Metric", "Value")]]
+             + [[_cell(p), _cell(m), _cell(v)] for p, m, v in _fill_pillars(metrics)],
+             "column_settings": [{"align": "left"}, {"align": "left"}, {"align": "right", "is_wrapped": True}]}]
+    learning = [{"type": "section", "text": {"type": "mrkdwn", "text": (
         f"*Learning by style version* · {data.get('learned_versions', 0)} learned this period\n"
-        "Edits should get rarer and smaller as the notes learn.")}})
+        "Edits should get rarer and smaller as the notes learn.")}}]
     rows = [[_cell(h) for h in ("Rep", "Style", "Reviewed", "Edited", "Edit rate", "Avg edit size")]]
     for row in data.get("learning", [])[:98]:
         size = row.get("edit_size")
         rows.append([_cell(row["rep"]), _cell(f"v{row['version']}"), _cell(row["reviewed"]), _cell(row["edited"]),
                      _cell(_pct(row["edited"], row["reviewed"])), _cell(f"{_num(size):.0%}" if size is not None else "—")])
     if len(rows) > 1:
-        blocks.append({"type": "table", "rows": rows})
+        learning.append({"type": "table", "rows": rows})
     else:
-        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "No drafts in this period."}]})
-    return text, blocks
+        learning.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "No drafts in this period."}]})
+    return text, main, learning
 
 
 async def send_to_admins(days: int = 7) -> list[str]:
     """DM the card to each admin. Returns the user IDs it was sent to."""
-    text, blocks = card(await gather(days))
+    text, main, learning = card(await gather(days))
     sent = []
     for user in admin_ids():
         opened = await slack_api.call("conversations.open", {"users": user})
         channel = (opened.get("channel") or {}).get("id")
         if channel and (await slack_api.call("chat.postMessage", {"channel": channel, "text": text,
-                                                                  "blocks": blocks})).get("ok"):
+                                                                  "blocks": main})).get("ok"):
+            await slack_api.call("chat.postMessage", {"channel": channel, "text": "Learning by style version",
+                                                      "blocks": learning})
             sent.append(user)
     return sent
 

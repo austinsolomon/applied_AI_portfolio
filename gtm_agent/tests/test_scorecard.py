@@ -82,20 +82,20 @@ def test_the_card_has_every_pillar_cost_and_a_learning_table(db):
         await seed()
         return scorecard.card(await scorecard.gather(7))
 
-    text, blocks = with_pool(flow)
-    body = json.dumps(blocks, ensure_ascii=False)
-    for heading in ("Volume", "Usage", "Quality (reviewed drafts)", "Time saved", "Outcomes", "Cost",
-                    "Learning by style version"):
-        assert f"*{heading}" in body
-    assert "*Approved*\\n1 · 33%" in body and "*Approved without review*\\n1" in body
-    assert "Not tracked yet" in body and text.startswith("GTM agent scorecard · last 7 days: 4 leads")
-    table = blocks[-1]
+    text, main, learning = with_pool(flow)
+    rows = [[c["text"] for c in row] for row in main[1]["rows"]]
+    assert rows[0] == ["Pillar", "Metric", "Value"]
+    assert {r[0] for r in rows} >= {"Volume", "Usage", "Quality", "Time saved", "Outcomes", "Cost"}
+    assert ["Quality", "Approved (reviewed)", "1 · 33%"] in rows and ["Quality", "Approved without review", "1"] in rows
+    assert ["Outcomes", "Replies / meetings", "Not tracked yet: sending isn't built"] in rows
+    assert text.startswith("GTM agent scorecard · last 7 days: 4 leads")
+    table = learning[-1]  # its own message: one table per Slack message
     assert table["type"] == "table" and [c["text"] for c in table["rows"][1]] == ["repA", "v1", "2", "1", "50%", "40%"]
 
 
 def test_an_empty_period_still_makes_a_card():
-    text, blocks = scorecard.card({"days": 7, "by_rep": [], "learning": []})
-    assert "0 leads" in text and blocks[-1]["type"] == "context"
+    text, main, learning = scorecard.card({"days": 7, "by_rep": [], "learning": []})
+    assert "0 leads" in text and main[1]["type"] == "table" and learning[-1]["type"] == "context"
 
 
 def test_the_weekly_endpoint_needs_the_token(monkeypatch):
