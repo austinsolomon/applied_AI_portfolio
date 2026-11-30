@@ -275,3 +275,18 @@ def test_approve_all_asks_to_confirm_and_is_hidden_on_the_last_card():
     assert "remaining 6" in rest["confirm"]["text"]["text"]
     _, last = card_blocks(3, "repA", draft, lead, 9, 9)
     assert "outreach_approve_all" not in json.dumps(last)
+
+
+@needs_db
+def test_saving_the_edit_pop_up_unchanged_counts_as_an_approval(db):
+    slack = FakeSlack()
+
+    async def flow():
+        deps = fake_deps(slack)
+        run = await outreach_runner.start(await leadgen_run(), "repA", "U1", "C1", "100.0", deps=deps)
+        await click(run, "edit", deps, subject="Hello 1", body="Hi there, draft 1.\n\nBest, A\n")
+        return run
+
+    run = scenario(flow)
+    assert db.execute("select decision from drafts where run_id = %s and position = 0", [run]).fetchone() == ("approved",)
+    assert db.execute("select count(*) from style_notes where source = 'learned'").fetchone() == (0,)

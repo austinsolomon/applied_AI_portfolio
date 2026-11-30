@@ -146,22 +146,24 @@ def create_leadgen_tool(apify_client: Callable = default_apify_client, post: Cal
 
 # ---------- style notes ----------
 
-STYLE_ACTIONS = ("show", "seed", "change", "lock", "undo")
+STYLE_ACTIONS = ("show", "compare", "seed", "change", "lock", "undo")
 
 
 class StyleInput(BaseModel):
-    action: str = Field(description="show | seed | change | lock | undo")
+    action: str = Field(description="show | compare | seed | change | lock | undo")
     text: str | None = Field(
         default=None,
         description="seed: the rep's description of their style, or emails they pasted. change: what to change, "
-                    "in their words. lock: the rule to lock. Leave out for show and undo.")
+                    "in their words. lock: the rule to lock. compare: the two version numbers, e.g. \"1 4\" "
+                    "(leave out to compare the first version with the latest). Leave out for show and undo.")
     source: str | None = Field(default=None, description='seed only: "describe" (default), "emails" or "template".')
 
 
 STYLE_DESCRIPTION = """Show or update the rep's email style notes (the versioned instructions outreach drafts are written from).
 WHEN TO USE: anything about style notes or how the rep's emails should sound: "show my style
   notes" (show), "here's how I write: …" or pasted emails (seed), "make my emails shorter" (change),
-  "lock: always sign off with 'Best, A'" (lock), "undo my last style change" (undo).
+  "lock: always sign off with 'Best, A'" (lock), "undo my last style change" (undo), "compare v1 and
+  v2" / "what changed in my notes" / "what have you learned" (compare).
 DO NOT: write or rewrite the notes yourself, or repeat them in your answer.
 RETURNS: once done. It posts the notes card (with Edit / Undo buttons) in this thread itself, and
   the card is the whole reply: your closing text is not shown, so keep it to a word."""
@@ -180,6 +182,15 @@ def create_style_tool(post: Callable | None = None):
             return text_result(f"Unknown action {inp.action!r}; use one of: {', '.join(STYLE_ACTIONS)}.")
         rep, text = persona.get(), (inp.text or "").strip()
         await repo.mark_style(run_id.get())
+        if inp.action == "compare":
+            try:
+                text_line, blocks = await style.compare(rep, text)
+            except style.StyleError as error:
+                return text_result(str(error))
+            await (post or default_post())(*thread, text_line, blocks)
+            if (state := reply.get()) is not None:
+                state["posted"] = True
+            return text_result(f"Posted in the thread: {text_line}")
         try:
             if inp.action == "show":
                 version = await style.current(rep)

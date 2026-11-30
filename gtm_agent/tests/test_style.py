@@ -240,3 +240,26 @@ def test_template_and_undo_buttons_change_the_notes_and_record_a_style_run(slack
     assert slack.calls["update"][-1][2] == "There's no earlier version of repA's style notes to go back to."
     runs = db.execute("select job, rep, actor_slack_user_id, status from runs order by id").fetchall()
     assert runs == [("style", "repA", "U123", "succeeded"), ("style", "repA", "U123", "failed")]
+
+
+@needs_db
+def test_compare_shows_only_the_sections_that_changed(db):
+    async def flow():
+        await style.seed("repA", "describe", "x", fake_writer("*Tone:* warm\n*Length:* 60-90 words\n*Ask:* 14-minute call"))
+        await style.change("repA", "y", fake_writer("*Tone:* warm\n*Length:* 50 words, short paragraphs\n"
+                                                    "*Ask:* 30-minute call", reason="shorter, 30-minute ask"))
+        await style.lock("repA", "Best, AS")
+        default = await style.compare("repA")
+        asked = await style.compare("repA", "compare v1 and v2")
+        return default, asked
+
+    (title, blocks), (asked_title, asked_blocks) = with_pool(flow)
+    assert title == "repA's style notes · v1 → v3" and asked_title == "repA's style notes · v1 → v2"
+    text = json.dumps(blocks, ensure_ascii=False)
+    assert "v2 · manual · shorter, 30-minute ask" in text and "*Length*" in text and "*Ask*" in text
+    assert "*Tone*" not in text and "Unchanged: Tone" in text and "Locked rules" in text
+    assert "Locked rules" not in json.dumps(asked_blocks)
+
+
+def test_sections_reads_the_notes_format():
+    assert style.sections("*Tone:* warm\n*Length:* short\ncontinued") == {"Tone": "warm", "Length": "short continued"}

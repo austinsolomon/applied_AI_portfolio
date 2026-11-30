@@ -17,6 +17,7 @@ the agent's `style` tool (gtm_tools.py) for typed requests, and the card's butto
 """
 
 import json
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -153,6 +154,56 @@ async def save_manual(rep: str, notes: str, locked: str) -> dict:
     if not notes.strip():
         raise StyleError("The notes can't be empty.")
     return await _save(rep, notes, locked, "manual", "edited by hand")
+
+
+# ---------- comparing two versions ----------
+
+SECTION_LINE = re.compile(r"^\*?([A-Za-z-]+):\*?\s*(.*)$")
+
+
+def sections(notes: str) -> dict[str, str]:
+    """{"Tone": "…", "Length": "…", …} from the notes' "*Section:* text" lines."""
+    found: dict[str, str] = {}
+    current = None
+    for line in notes.splitlines():
+        match = SECTION_LINE.match(line.strip())
+        if match and match.group(1) in SECTIONS:
+            current = match.group(1)
+            found[current] = match.group(2).strip()
+        elif current and line.strip():
+            found[current] += " " + line.strip()
+    return found
+
+
+async def compare(rep: str, text: str = "") -> tuple[str, list[dict]]:
+    """Two versions side by side, section by section (default: the first and the latest)."""
+    versions = await _versions(rep)
+    if len(versions) < 2:
+        raise StyleError(f"{rep} has only {len(versions)} version of style notes, so there's nothing to compare.")
+    by_number = {v["version"]: v for v in versions}
+    asked = [int(n) for n in re.findall(r"\d+", text)][:2]
+    old_n, new_n = (sorted(asked) if len(asked) == 2 else (versions[0]["version"], versions[-1]["version"]))
+    if old_n not in by_number or new_n not in by_number:
+        raise StyleError(f"{rep}'s style notes go from v1 to v{versions[-1]['version']}.")
+    old, new = by_number[old_n], by_number[new_n]
+    between = [v for v in versions if old_n < v["version"] <= new_n]
+    title = f"{rep}'s style notes · v{old_n} → v{new_n}"
+    history = "\n".join(f"v{v['version']} · {v['source']}" + (f" · {v['reason']}" if v.get("reason") else "")
+                        for v in between)
+    blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": f"*{title}*"}},
+              {"type": "context", "elements": [{"type": "mrkdwn", "text": history[:2_900]}]}]
+    a, b = sections(old["notes"]), sections(new["notes"])
+    same = [name for name in SECTIONS if a.get(name) == b.get(name)]
+    for name in SECTIONS:
+        if a.get(name) != b.get(name):
+            blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": (
+                f"*{name}*\nv{old_n}: {a.get(name) or '—'}\nv{new_n}: {b.get(name) or '—'}")[:2_900]}})
+    if old["locked_rules"] != new["locked_rules"]:
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": (
+            f"*🔒 Locked rules*\nv{old_n}: {old['locked_rules'] or '—'}\nv{new_n}: {new['locked_rules'] or '—'}")[:2_900]}})
+    if same:
+        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "Unchanged: " + ", ".join(same)}]})
+    return title, blocks
 
 
 # ---------- the Slack card ----------

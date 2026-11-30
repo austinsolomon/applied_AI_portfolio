@@ -173,9 +173,11 @@ async def record_decision(state: OutreachState, config: RunnableConfig) -> dict:
         await deps.record_decision(draft["id"], "skipped", None, None, 0)
     elif action == "edit":
         subject, body = decision.get("subject") or draft["subject"], decision.get("body") or draft["first_body"]
-        distance = edit_distance(draft["first_body"], body)
-        await deps.record_decision(draft["id"], "edited", subject, body, distance)
-        if subject != draft["subject"] or body != draft["first_body"]:
+        if subject.strip() == draft["subject"].strip() and body.strip() == draft["first_body"].strip():
+            # Saved without changing anything: that's an approval, and there's nothing to learn.
+            await deps.record_decision(draft["id"], "approved", draft["subject"], draft["first_body"], 0)
+        else:
+            await deps.record_decision(draft["id"], "edited", subject, body, edit_distance(draft["first_body"], body))
             return {"next": "learn"}
     else:
         return {"next": "show"}
