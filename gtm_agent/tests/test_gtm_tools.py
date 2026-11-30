@@ -24,7 +24,7 @@ def test_leadgen_starts_the_graph_in_the_background_and_returns_at_once(monkeypa
     assert text == ('Started a leadgen run: apify, exa for "dentists" in Boulder, CO, 10 per source. '
                     "The results will be posted in this thread (usually 1-2 minutes).")
     assert started == [{"keyword": "dentists", "location": "Boulder, CO", "sources": ["apify", "exa"], "count": 10,
-                        "channel": "C1", "thread_ts": "111.1", "persona": "admin"}]
+                        "channel": "C1", "thread_ts": "111.1", "persona": "admin", "run_id": None}]
 
 
 def test_leadgen_passes_sources_and_count(monkeypatch):

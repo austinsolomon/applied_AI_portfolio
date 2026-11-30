@@ -118,3 +118,40 @@ def test_failed_apify_run_is_reported(monkeypatch):
     _, _, posts = run({"keyword": "dentists", "location": "Boulder, CO", "sources": ["apify"]}, monkeypatch,
                       apify_error=ApifyRunError("Apify run run1 failed."))
     assert "⚠️ Google Maps: Apify run run1 failed." in posts[0][2]
+
+
+def test_the_result_is_saved_before_the_table_posts(monkeypatch):
+    order = []
+
+    def fake_run_apify(config, client):
+        return ApifyResult("run1", "SUCCEEDED", 0.04, [place(1)])
+
+    async def save(state):
+        order.append(("save", state["run_id"], [l.name for l in state["unique_leads"]], state["merged"]))
+
+    async def post(channel, thread_ts, text, blocks=None):
+        order.append(("post",))
+
+    monkeypatch.setattr(graph_module, "run_apify", fake_run_apify)
+    config = {"configurable": {"apify_client": lambda: object(), "exa_post": lambda u, b: exa_response(),
+                               "post": post, "save": save}}
+    asyncio.run(leadgen_graph.ainvoke({"channel": "C1", "thread_ts": "1.0", "run_id": 42, "keyword": "dentists",
+                                       "location": "Boulder, CO"}, config))
+    assert order == [("save", 42, ["Dental 1"], 0), ("post",)]
+
+
+def test_a_failed_save_still_posts_the_table_with_a_warning(monkeypatch):
+    posts = []
+
+    async def broken_save(state):
+        raise RuntimeError("db down")
+
+    async def post(channel, thread_ts, text, blocks=None):
+        posts.append(text)
+
+    monkeypatch.setattr(graph_module, "run_apify", lambda config, client: ApifyResult("r", "SUCCEEDED", 0, [place(1)]))
+    config = {"configurable": {"apify_client": lambda: object(), "exa_post": lambda u, b: exa_response(),
+                               "post": post, "save": broken_save}}
+    asyncio.run(leadgen_graph.ainvoke({"channel": "C1", "thread_ts": "1.0", "keyword": "dentists",
+                                       "location": "Boulder, CO"}, config))
+    assert "⚠️ Couldn't save this run: RuntimeError" in posts[0]

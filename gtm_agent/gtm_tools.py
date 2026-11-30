@@ -22,7 +22,8 @@ from pathlib import Path
 from claude_agent_sdk import tool
 from pydantic import BaseModel, Field
 
-from request_context import persona, slack_thread
+from db import repo
+from request_context import persona, run_id, slack_thread
 
 HERE = Path(__file__).resolve().parent
 for graphs_dir in (HERE / "gtm_agent_graphs", HERE.parent / "gtm_agent_graphs"):
@@ -98,11 +99,19 @@ def default_post():
     return post_to_slack
 
 
+async def save_leadgen(state: dict) -> None:
+    """The graph's save step: counts, costs and leads for this request's runs row."""
+    await repo.save_leadgen_result(state.get("run_id"), state.get("unique_leads", []), state.get("costs", []),
+                                   state.get("merged", 0))
+
+
 async def run_leadgen(state: dict, apify_client: Callable, post: Callable[..., Awaitable[None]],
-                      exa_post: Callable[[str, dict], dict] = default_exa_post) -> None:
+                      exa_post: Callable[[str, dict], dict] = default_exa_post,
+                      save: Callable[[dict], Awaitable[None]] = save_leadgen) -> None:
     """Run the graph to the end. If it crashes, say so in the thread instead of going quiet."""
     try:
-        await leadgen_graph.ainvoke(state, {"configurable": {"apify_client": apify_client, "exa_post": exa_post, "post": post}})
+        await leadgen_graph.ainvoke(state, {"configurable": {"apify_client": apify_client, "exa_post": exa_post,
+                                                             "post": post, "save": save}})
     except Exception as error:  # report any failure to the person who asked
         print("Leadgen error:", repr(error), flush=True)
         await post(state["channel"], state["thread_ts"], f"Sorry, the leadgen run failed: {error}")
@@ -126,7 +135,9 @@ def create_leadgen_tool(apify_client: Callable = default_apify_client, post: Cal
             "channel": channel,
             "thread_ts": thread_ts,
             "persona": persona.get(),
+            "run_id": run_id.get(),
         }
+        await repo.mark_leadgen(state["run_id"], state["keyword"], state["location"], state["sources"])
         task = asyncio.create_task(run_leadgen(state, apify_client, post or default_post(), exa_post))
         _running.add(task)
         task.add_done_callback(_running.discard)

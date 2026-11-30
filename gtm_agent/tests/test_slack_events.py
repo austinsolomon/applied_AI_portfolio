@@ -241,3 +241,49 @@ def test_a_new_message_starts_fresh(client, monkeypatch):
     body = mention("<@U0BOT> find dentists in Denver", event_id="Ev21")
     client.post("/slack/events", content=body, headers=signed_headers(body))
     assert seen == [] and client.calls["prompts"] == ["find dentists in Denver"]
+
+
+# ---------- recording runs ----------
+
+def test_each_request_is_recorded_with_rep_actor_and_cost(client, monkeypatch):
+    from request_context import run_usage
+
+    calls = []
+
+    async def fake_start(rep, actor, channel, thread_ts):
+        calls.append(("start", rep, actor, channel, thread_ts))
+        return 7
+
+    async def fake_finish(run, status, cost_usd, tokens_in, tokens_out):
+        calls.append(("finish", run, status, cost_usd, tokens_in, tokens_out))
+
+    async def fake_run(prompt):
+        run_usage.set({"cost_usd": 0.02, "tokens_in": 1200, "tokens_out": 300})
+        return "done"
+
+    monkeypatch.setattr(slack_events.repo, "start_run", fake_start)
+    monkeypatch.setattr(slack_events.repo, "finish_run", fake_finish)
+    monkeypatch.setattr(slack_events, "run_agent", fake_run)
+    body = mention("<@U0BOT> repA find dentists in Denver", event_id="Ev30")
+    client.post("/slack/events", content=body, headers=signed_headers(body))
+    assert calls == [("start", "repA", "U123", "C1", "111.222"), ("finish", 7, "succeeded", 0.02, 1200, 300)]
+
+
+def test_a_failed_run_is_recorded_as_failed(client, monkeypatch):
+    finished = []
+
+    async def fake_start(*args):
+        return 8
+
+    async def fake_finish(run, status, *rest):
+        finished.append((run, status))
+
+    async def boom(prompt):
+        raise RuntimeError("model down")
+
+    monkeypatch.setattr(slack_events.repo, "start_run", fake_start)
+    monkeypatch.setattr(slack_events.repo, "finish_run", fake_finish)
+    monkeypatch.setattr(slack_events, "run_agent", boom)
+    body = mention("<@U0BOT> hello", event_id="Ev31")
+    client.post("/slack/events", content=body, headers=signed_headers(body))
+    assert finished == [(8, "failed")]

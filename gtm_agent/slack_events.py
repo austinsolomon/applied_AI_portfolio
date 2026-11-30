@@ -24,7 +24,8 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse, Response
 
-from request_context import persona, slack_thread
+from db import repo
+from request_context import persona, run_id, run_usage, slack_thread
 from slack_history import thread_prompt
 
 router = APIRouter()
@@ -161,12 +162,17 @@ async def run_agent(prompt: str) -> str:
                 texts.extend(block.text for block in message.content if isinstance(block, TextBlock))
             elif isinstance(message, ResultMessage):
                 final = message.result
+                usage = message.usage or {}
+                run_usage.set({"cost_usd": message.total_cost_usd or 0,
+                               "tokens_in": usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0)
+                               + usage.get("cache_creation_input_tokens", 0),
+                               "tokens_out": usage.get("output_tokens", 0)})
                 break
     return (final or "\n".join(texts)).strip() or "(no answer)"
 
 
 async def handle_message(prompt: str, channel: str, thread_ts: str, acting_as: str = "admin",
-                         message_ts: str | None = None) -> None:
+                         message_ts: str | None = None, user_id: str | None = None) -> None:
     """Background job: acknowledge in the thread, run the agent, post the answer.
 
     message_ts is set when the message is a reply inside an existing thread: the agent then also
@@ -178,11 +184,19 @@ async def handle_message(prompt: str, channel: str, thread_ts: str, acting_as: s
     # Tools that hand off to a graph (gtm_tools.leadgen) read these to know where to post and for whom.
     slack_thread.set((channel, thread_ts))
     persona.set(acting_as)
+    # One runs row per request (no-op without a database); a handoff tool may change its job.
+    run_id.set(await repo.start_run(acting_as, user_id, channel, thread_ts))
+    run_usage.set(None)
+    status = "succeeded"
     try:
         answer = await run_agent(prompt)
     except Exception as error:  # report any failure back to the person who asked
         print("Agent error:", repr(error), flush=True)
         answer = f"Sorry, the run failed: {error}"
+        status = "failed"
+    usage = run_usage.get() or {}
+    await repo.finish_run(run_id.get(), status, usage.get("cost_usd", 0), usage.get("tokens_in", 0),
+                          usage.get("tokens_out", 0))
     await post_to_slack(channel, thread_ts, answer)
 
 
@@ -230,5 +244,6 @@ async def slack_events(request: Request, background: BackgroundTasks):
         return Response(status_code=200)
     # A reply inside an existing thread gets the thread's history; a new message starts fresh.
     in_thread = bool(event.get("thread_ts")) and event.get("thread_ts") != event.get("ts")
-    background.add_task(handle_message, prompt, channel, thread_ts, acting_as, event["ts"] if in_thread else None)
+    background.add_task(handle_message, prompt, channel, thread_ts, acting_as, event["ts"] if in_thread else None,
+                        event.get("user"))
     return Response(status_code=200)
