@@ -188,27 +188,9 @@ resume graph with Command(resume=…)
 | Concurrency | Per-batch row lock (`SELECT … FOR UPDATE`) so a click and a prefetch never write the same batch at once |
 | Tests | Approve, Edit, Skip and Back paths; double click; wrong user; prefetch discarded after an edit; pause/resume survives a restart (state reloads from Postgres) |
 
-**Check when implementing: button placement.** Requested layout: **← Back bottom-left**,
-**Approve · Edit · Skip bottom-right**:
-
-```
-┌ Draft 3 of 9 ───────────────────────────┐
-│ …                                       │
-│ [← Back]          [Approve] [Edit] [Skip]│
-└─────────────────────────────────────────┘
-```
-
-Slack's `actions` block lays buttons out left to right with no right-align option, so try in this
-order and keep the first that renders well on desktop and mobile:
-
-1. One `actions` row ordered Back, Approve, Edit, Skip (Back is leftmost; the three main buttons
-   follow it, not flush right).
-2. A `section` block whose text is the progress line ("Draft 3 of 9") with **Back as its
-   accessory**: accessories sit on the right, so this puts Back top-right; compare it with option 1.
-3. Two rows: Approve / Edit / Skip, then a separate row with Back underneath.
-
-Check it in Block Kit Builder first, then in the Slack app on desktop and phone. Approve stays the
-`primary` (green) style.
+**Button layout (decided):** one `actions` row, Back leftmost: `[← Back] [Approve] [Edit] [Skip]`,
+Approve with the `primary` style, Back hidden on card 1. Slack can't right-align buttons, so this is
+the closest to "Back left, the rest right". Check it in Block Kit Builder and on desktop and phone.
 
 Test in Slack: `repA find massage therapists in Seattle` → [Draft outreach] → swipe every card,
 using each button at least once including Back → "Done: …" summary; counts in `drafts` and

@@ -19,7 +19,7 @@ Nothing is emailed in this version. Approve records the decision; an email provi
 | Which leads | Only leads **with an email** |
 | Personalization | Read each lead's **homepage** and use one specific detail |
 | Card | **One card, in the same thread**, updated in place: "Draft 3 of 9" |
-| Buttons | **Approve · Edit · Skip · ← Back** |
+| Buttons | One row, Back leftmost: **[← Back] [Approve] [Edit] [Skip]** (Approve is the primary/green button). Slack can't right-align buttons, so this is the closest to "Back left, the rest right" |
 | Edit | One pop-up, one submit. That submit is the final text for that lead |
 | Back | **One step**, to the previous card, only while the current card is undecided |
 | Send | **None.** Approve = recorded as approved |
@@ -71,7 +71,21 @@ Rules:
 4. **Back** reopens the previous card while the current one is undecided (section 6).
 
 The card shows: "Draft N of M", the lead (name, website, email), the homepage detail used, the
-subject and body, the four buttons, and a one-line note of the previous decision ("Lead 2 · edited ✓").
+subject and body, the buttons, and a one-line note of the previous decision ("Lead 2 · edited ✓"):
+
+```
+┌ Draft 3 of 9 ──────────────────────┐
+│ Lead 2 · edited ✓                  │
+│ To: Dreamscape Massage             │
+│ dreamscapemassageseattle@…         │
+│ Detail: deep-tissue + sports focus │
+│ Subject: …                         │
+│ Body …                             │
+│ [← Back] [Approve] [Edit] [Skip]   │
+└────────────────────────────────────┘
+```
+
+On card 1, ← Back is hidden (there's no previous card).
 
 ## 4. Drafting order and prefetch
 
