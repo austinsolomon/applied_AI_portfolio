@@ -41,70 +41,18 @@ time saved, cost, and learning by style version
 ## Architecture
 
 ```mermaid
-flowchart TB
-    S[Slack<br/>messages · buttons · pop-ups] -->|signed requests| API
-    CSch[Cloud Scheduler<br/>Mondays] -->|token| API
-    subgraph CR[Cloud Run · FastAPI]
-        API[/slack/events · /slack/interactions · /tasks/scorecard/]
-        API --> AG[GTM agent<br/>Claude Agent SDK<br/>tools: leadgen · outreach · style · scorecard]
-        API --> RUN[Outreach runner<br/>clicks → resume graph]
-        AG --> LG[leadgen graph<br/>LangGraph]
-        AG --> OG[outreach graph<br/>LangGraph]
-        RUN --> OG
-    end
-    LG --> P1[Apify Google Maps · Exa]
-    OG --> P2[Lead homepages · Claude]
-    LG & OG & AG --> DB[(Cloud SQL Postgres<br/>runs · leads · drafts · style_notes<br/>+ LangGraph checkpoints)]
-    OG -->|cards, summary| S
-    LG -->|leads table| S
+flowchart LR
+    S[Slack] --> A[GTM agent<br/>Claude Agent SDK<br/>on Cloud Run]
+    A --> L[Leadgen graph<br/>LangGraph]
+    A --> O[Outreach graph<br/>LangGraph]
+    L --> P[Apify · Exa]
+    O --> C[Claude · lead homepages]
+    L --> DB[(Postgres)]
+    O --> DB
 ```
 
-**Brain and graphs.** The agent (Claude Agent SDK, Sonnet) decides *which* job a request is and
-fills in its inputs. It has one tool per graph, not one per step. The graphs (LangGraph) decide
-*how*: fixed steps in plain Python with a few bounded Claude calls (write a draft, learn from an
-edit, write style notes). Outside services come into each graph through its config, so tests use
-fakes.
-
-### The outreach graph
-
-```
-load_rep ── no style notes ──▶ ask the rep to seed them ─▶ END
-   ▼
-pick_leads (with an email, table order)
-   ▼
-draft_next (homepage → 1 detail → 1 Claude call)  ◀────────┐
-   ▼                                                      │
-show_card (post, or update in place)  ◀─────────┐         │
-   ▼                                            │         │
-wait_for_decision  ⏸ interrupt()                │         │
-   ▼  resumed by a Slack click                  │         │
-record_decision                                 │         │
-   ├─ back ──── previous card reopens ──────────┘         │
-   ├─ edit ──▶ learn_style (new style version) ─┐         │
-   ├─ approve / skip ───────────────────────────┤         │
-   ├─ approve all ─▶ write + approve the rest   │         │
-   │                              more leads? ── yes ─────┘
-   ▼                                    │ no
-summary (totals table + per-draft table) ─▶ END
-```
-
-### Data model (4 tables)
-
-```
-runs ──< leads
- │  └──< drafts >── style_notes (version used)
- └─ parent_run_id: outreach run → its leadgen run
-```
-
-| Table | One row per | Key fields |
-|---|---|---|
-| `runs` | Slack request or graph run | job (leadgen / outreach / style / question), rep, actor, status, cost, tokens, baseline minutes; per-source counts and costs for leadgen; draft counts for outreach |
-| `leads` | Lead in a leads table | source (apify / exa / apify+exa), name, website, email, phone, address |
-| `drafts` | Email draft | style version used, homepage detail, first and final text, decision, edit size, shown and decided times, revised after Back, cost |
-| `style_notes` | Version of a rep's notes | notes, locked rules, source (seed / manual / learned / undo), reason, the draft it was learned from |
-
-Reps and the time baseline (5 minutes per lead, 5 per email) are settings in code. LangGraph's
-own checkpoint tables are used only to resume paused batches.
+Slack messages reach the agent, which hands each job to a graph. The graphs post their results
+(leads table, draft cards, summary) back into the same Slack thread.
 
 ### How it's measured
 
@@ -134,23 +82,6 @@ to small 2% touch-ups. Drafts cost about $0.013 each, and learning about $0.01 p
 | Reliability | Slack gets a 200 response within 3 seconds and the work runs in the background. Duplicate Slack events are dropped. Each batch has a lock, and a click counts only if it matches the draft the graph is waiting on (double clicks and old cards do nothing). Every slow action shows a ⏳ acknowledgment |
 | Safety | Nothing is emailed (Approve records the decision). Homepage fetches go only to public hosts, with a timeout. Only the admin, or the batch's own rep, can click its buttons |
 | Tests | 140+ tests, including end-to-end outreach runs on real Postgres and the real LangGraph checkpointer, with Slack and Claude faked |
-
-## Status
-
-| Phase | What | Status |
-|---|---|---|
-| Leadgen | Slack front door, Apify + Exa in parallel, dedupe, Slack table, rep simulation | ✅ Done |
-| 1 · Foundation | Thread memory, Cloud SQL + 4 tables, every request recorded | ✅ Done |
-| 2 · Style notes | Slack buttons and pop-ups; seed, show, change, lock, undo, compare, edit | ✅ Done |
-| 3 · Outreach cards | Draft cards, Approve / Edit / Skip / Back, Approve all, prefetch, summary tables | ✅ Done |
-| 4 · Learning + scorecard | Learn from every edit, Back undoes it; per-rep scorecard, weekly admin DM | ✅ Done |
-| 5 · Hardening | Cloud Tasks for clicks, a database lock across instances, retries | Next |
-| 6 · LangSmith | One trace per batch; evals on draft quality and on whether learning moves drafts toward the edits | Planned |
-| Later | Send email on Approve (Gmail / SendGrid), real rep accounts, CRM write-back | Planned |
-
-Design: [`gtm_agent_graphs/outreach/DESIGN.md`](gtm_agent_graphs/outreach/DESIGN.md) ·
-build plan: [`gtm_agent/future_work/outreach_graph_build_plan.md`](gtm_agent/future_work/outreach_graph_build_plan.md).
-Each step landed as its own pull request.
 
 ## Repository layout
 
