@@ -1,11 +1,13 @@
 # Applied AI portfolio: GTM agent
 
-A working GTM agent, live in Slack, built on Claude.
+A GTM agent harness built on the Claude Agent SDK and deployed to Google Cloud Run. Requests come
+in through Slack, its LLM entry point: reps ask in plain language, and the agent hands each job to a
+LangGraph workflow.
 
 - **What it does:** finds leads (Google Maps + Exa), drafts a personalized email for each, and lets
   a rep approve, edit or skip each draft in Slack. Every edit teaches it the rep's style.
-- **How it's built:** a Claude Agent SDK agent hands each job to a LangGraph workflow. Plain Python
-  for the predictable steps, Claude only for judgment, on Cloud Run with Postgres.
+- **How it's built:** one agent with a tool per workflow, behind a FastAPI service on Cloud Run;
+  plain Python for the predictable steps, Claude only for judgment, state in Postgres.
 - **How it's measured:** a weekly scorecard of volume, usage, quality, time saved and cost per rep.
 
 ## Use cases
