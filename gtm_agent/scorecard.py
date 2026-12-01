@@ -21,13 +21,13 @@ Two ways to get it:
 
 import hmac
 import os
-from decimal import Decimal
 
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse, Response
 
 import slack_api
 from db import pool, repo
+from settings import REPS
 
 router = APIRouter()
 
@@ -45,44 +45,43 @@ async def _one(sql: str, days: int) -> dict:
     return await repo._row(sql, [days]) or {}
 
 
+REP_COLUMNS = ("leadgen_runs", "leads", "batches", "written", "reviewed", "approved", "edited", "skipped",
+               "unreviewed", "revised", "edit_sum", "lead_minutes", "draft_minutes", "review_seconds",
+               "cost", "leadgen_cost", "outreach_cost", "requests")
+
+
 async def gather(days: int = 7) -> dict:
-    """Every number on the card for the last `days` days (runs started in that window)."""
+    """Every number on the card for the last `days` days (runs started in that window), per rep."""
     window = "r.started_at >= now() - make_interval(days => %s)"
-    volume = await _one(f"""
-        select count(*) filter (where r.job = 'leadgen') as leadgen_runs,
+    runs = await repo._rows(f"""
+        select r.rep, count(*) as requests,
+               count(*) filter (where r.job = 'leadgen') as leadgen_runs,
                count(*) filter (where r.job = 'outreach') as batches,
-               count(*) as requests,
-               count(distinct r.rep) as active_reps,
                coalesce(sum(r.cost_usd), 0) as cost,
                coalesce(sum(r.cost_usd) filter (where r.job = 'leadgen'), 0) as leadgen_cost,
-               coalesce(sum(r.cost_usd) filter (where r.job = 'outreach'), 0) as outreach_cost
-        from runs r where {window}""", days)
-    leads = await _one(f"""
-        select count(*) as leads, coalesce(sum(r.baseline_minutes), 0) as lead_minutes
-        from leads l join runs r on r.id = l.run_id where {window}""", days)
-    drafts = await _one(f"""
-        select count(*) as written,
-               count(*) filter (where d.decision is not null) as decided,
+               coalesce(sum(r.cost_usd) filter (where r.job = 'outreach'), 0) as outreach_cost,
+               coalesce(sum(r.discarded_drafts), 0) as discarded
+        from runs r where {window} group by r.rep""", [days])
+    leads = await repo._rows(f"""
+        select r.rep, count(*) as leads, coalesce(sum(r.baseline_minutes), 0) as lead_minutes
+        from leads l join runs r on r.id = l.run_id where {window} group by r.rep""", [days])
+    drafts = await repo._rows(f"""
+        select r.rep, count(*) as written,
                count(*) filter (where d.shown_at is not null and d.decision is not null) as reviewed,
                count(*) filter (where d.shown_at is not null and d.decision = 'approved') as approved,
                count(*) filter (where d.decision = 'edited') as edited,
                count(*) filter (where d.decision = 'skipped') as skipped,
                count(*) filter (where d.shown_at is null and d.decision = 'approved') as unreviewed,
                count(*) filter (where d.revised) as revised,
-               avg(d.edit_distance) filter (where d.decision = 'edited') as edit_size,
-               percentile_cont(0.5) within group (order by extract(epoch from d.decided_at - d.shown_at))
-                   filter (where d.shown_at is not null and d.decided_at is not null) as median_seconds,
+               coalesce(sum(d.edit_distance) filter (where d.decision = 'edited'), 0) as edit_sum,
                coalesce(sum(extract(epoch from d.decided_at - d.shown_at))
                    filter (where d.shown_at is not null and d.decided_at is not null), 0) as review_seconds,
                coalesce(sum(r.baseline_minutes) filter (where d.decision is not null), 0) as draft_minutes
+        from drafts d join runs r on r.id = d.run_id where {window} group by r.rep""", [days])
+    median = await _one(f"""
+        select percentile_cont(0.5) within group (order by extract(epoch from d.decided_at - d.shown_at))
+                   filter (where d.shown_at is not null and d.decided_at is not null) as median_seconds
         from drafts d join runs r on r.id = d.run_id where {window}""", days)
-    discarded = await _one(f"select coalesce(sum(r.discarded_drafts), 0) as n from runs r where {window}", days)
-    by_rep = await repo._rows(f"""
-        select r.rep, count(*) as requests,
-               count(*) filter (where r.job = 'leadgen') as leadgen,
-               count(*) filter (where r.job = 'outreach') as outreach,
-               count(*) filter (where r.job = 'style') as style
-        from runs r where {window} group by r.rep order by r.rep""", [days])
     learning = await repo._rows(f"""
         select r.rep, d.style_version as version,
                count(*) filter (where d.shown_at is not null and d.decision is not null) as reviewed,
@@ -93,12 +92,18 @@ async def gather(days: int = 7) -> dict:
     learned = await _one("""
         select count(*) as n from style_notes s
         where s.source = 'learned' and not s.superseded and s.created_at >= now() - make_interval(days => %s)""", days)
-    return {"days": days, **volume, **leads, **drafts, "discarded": discarded.get("n", 0), "by_rep": by_rep,
+
+    reps: dict[str, dict] = {rep: {} for rep in REPS}  # every rep gets a row, even with nothing to show
+    for rows in (runs, leads, drafts):
+        for row in rows:
+            reps.setdefault(row["rep"], {}).update({k: v for k, v in row.items() if k != "rep"})
+    total = {column: sum(_num(r.get(column)) for r in reps.values()) for column in (*REP_COLUMNS, "discarded")}
+    return {"days": days, "reps": reps, "total": total, "median_seconds": median.get("median_seconds"),
             "learning": learning, "learned_versions": learned.get("n", 0)}
 
 
 def _num(value) -> float:
-    return float(value or 0) if not isinstance(value, Decimal) else float(value)
+    return float(value or 0)
 
 
 def _pct(part, whole) -> str:
@@ -117,65 +122,74 @@ def _cell(value) -> dict:
     return {"type": "raw_text", "text": str(value) if value not in (None, "") else "—"}
 
 
-def _fill_pillars(metrics: list[tuple]) -> list[tuple]:
-    """Write the pillar on every row (a blank cell would show as "—"), so each row reads alone."""
-    filled, pillar = [], ""
-    for name, metric, value in metrics:
-        pillar = name or pillar
-        filled.append((pillar, metric, value))
-    return filled
+def saved_minutes(row: dict) -> float:
+    """Baseline minutes for the leads and decided drafts, minus the time spent deciding."""
+    return max(_num(row.get("lead_minutes")) + _num(row.get("draft_minutes")) - _num(row.get("review_seconds")) / 60, 0)
+
+
+HEADER = ("Rep", "Leadgen runs", "Leads", "Outreach batches", "Drafts", "Approved", "Edited", "Skipped",
+          "Avg edit", "No review", "Time saved", "Cost")
+
+
+def rep_row(name: str, row: dict) -> list[dict]:
+    """One table row: volume, quality (as % of reviewed drafts), time saved and cost for one rep."""
+    reviewed = row.get("reviewed")
+    edited = _num(row.get("edited"))
+    values = [name, int(_num(row.get("leadgen_runs"))), int(_num(row.get("leads"))), int(_num(row.get("batches"))),
+              int(_num(row.get("written"))), _pct(row.get("approved"), reviewed), _pct(edited, reviewed),
+              _pct(row.get("skipped"), reviewed), f"{_num(row.get('edit_sum')) / edited:.0%}" if edited else "—",
+              int(_num(row.get("unreviewed"))), _hours(saved_minutes(row)), _money(row.get("cost"))]
+    return [_cell(v) for v in values]
 
 
 def card(data: dict) -> tuple[str, list[dict], list[dict]]:
-    """(notification text, metrics blocks, learning blocks).
+    """(notification text, scorecard blocks, learning blocks).
 
-    Slack allows one table per message, so the card is two messages: every pillar and cost as one
-    table (Pillar · Metric · Value), then the learning-by-version table.
+        Rep    │ Leadgen runs │ Leads │ Outreach batches │ Drafts │ Approved │ … │ Time saved │ Cost
+        admin  │ 2            │ 38    │ 2                │ 9      │ 44%      │ … │ 3.1 h      │ $0.31
+        repA   │ …
+        Total  │ …
+
+    Slack allows one table per message, so the learning-by-version table is a second message.
     """
-    leads, decided, reviewed = _num(data.get("leads")), _num(data.get("decided")), _num(data.get("reviewed"))
-    saved = _num(data.get("lead_minutes")) + _num(data.get("draft_minutes")) - _num(data.get("review_seconds")) / 60
-    good = _num(data.get("approved")) + _num(data.get("edited")) + _num(data.get("unreviewed"))
+    total = data.get("total", {})
     title = f"GTM agent scorecard · last {data['days']} days"
-    text = (f"{title}: {int(leads)} leads, {int(decided)} drafts decided, {_hours(max(saved, 0))} saved, "
-            f"{_money(data.get('cost'))}")
-    usage = ", ".join(f"{r['rep']} {r['requests']}" for r in data.get("by_rep", [])) or "—"
+    text = (f"{title}: {int(_num(total.get('leads')))} leads, {int(_num(total.get('written')))} drafts, "
+            f"{_hours(saved_minutes(total))} saved, {_money(total.get('cost'))}")
+    rows = [[_cell(h) for h in HEADER]]
+    rows += [rep_row(name, row) for name, row in data.get("reps", {}).items()]
+    rows.append(rep_row("Total", total))
     median = data.get("median_seconds")
-    metrics = [
-        ("Volume", "Leadgen runs", data.get("leadgen_runs", 0)), ("", "Leads sourced", int(leads)),
-        ("", "Outreach batches", data.get("batches", 0)), ("", "Drafts written", data.get("written", 0)),
-        ("Usage", "Requests", data.get("requests", 0)), ("", "Active reps", data.get("active_reps", 0)),
-        ("", "By rep", usage),
-        ("Quality", "Approved (reviewed)", f"{data.get('approved', 0)} · {_pct(data.get('approved'), reviewed)}"),
-        ("", "Edited", f"{data.get('edited', 0)} · {_pct(data.get('edited'), reviewed)}"),
-        ("", "Skipped", f"{data.get('skipped', 0)} · {_pct(data.get('skipped'), reviewed)}"),
-        ("", "Avg edit size", f"{_num(data.get('edit_size')):.0%}" if data.get("edit_size") is not None else "—"),
-        ("", "Median time to decide", f"{_num(median):.0f} s" if median is not None else "—"),
-        ("", "Approved without review", data.get("unreviewed", 0)),
-        ("", "Reopened with Back", data.get("revised", 0)), ("", "Drafts discarded", data.get("discarded", 0)),
-        ("Time saved", "Saved", _hours(max(saved, 0))),
-        ("", "Basis", f"{int(leads)} leads + {int(decided)} drafts × 5 min − review time"),
-        ("Outcomes", "Replies / meetings", "Not tracked yet: sending isn't built"),
-        ("Cost", "Total", _money(data.get("cost"))),
-        ("", "Per lead", _money(_num(data.get("leadgen_cost")) / leads) if leads else "—"),
-        ("", "Per approved or edited draft", _money(_num(data.get("outreach_cost")) / good) if good else "—"),
-    ]
+    notes = (f"Approved / Edited / Skipped are shares of reviewed drafts · No review = approved with Approve all · "
+             f"median decision {f'{_num(median):.0f} s' if median is not None else '—'} · "
+             f"{int(_num(total.get('revised')))} reopened with Back · {int(_num(total.get('discarded')))} drafts "
+             "discarded · time saved = leads + decided drafts × 5 min, minus review time · "
+             "Outcomes: not tracked yet (sending isn't built)")
     main = [{"type": "header", "text": {"type": "plain_text", "text": title}},
-            {"type": "table", "rows": [[_cell(h) for h in ("Pillar", "Metric", "Value")]]
-             + [[_cell(p), _cell(m), _cell(v)] for p, m, v in _fill_pillars(metrics)],
-             "column_settings": [{"align": "left"}, {"align": "left"}, {"align": "right", "is_wrapped": True}]}]
+            {"type": "table", "rows": rows,
+             "column_settings": [{"align": "left"}] + [{"align": "right"}] * (len(HEADER) - 1)},
+            {"type": "context", "elements": [{"type": "mrkdwn", "text": notes}]}]
     learning = [{"type": "section", "text": {"type": "mrkdwn", "text": (
         f"*Learning by style version* · {data.get('learned_versions', 0)} learned this period\n"
         "Edits should get rarer and smaller as the notes learn.")}}]
-    rows = [[_cell(h) for h in ("Rep", "Style", "Reviewed", "Edited", "Edit rate", "Avg edit size")]]
-    for row in data.get("learning", [])[:98]:
+    table = [[_cell(h) for h in ("Rep", "Style", "Reviewed", "Edited", "Edit rate", "Avg edit size")]]
+    for row in _latest_versions(data.get("learning", []), per_rep=4):
         size = row.get("edit_size")
-        rows.append([_cell(row["rep"]), _cell(f"v{row['version']}"), _cell(row["reviewed"]), _cell(row["edited"]),
-                     _cell(_pct(row["edited"], row["reviewed"])), _cell(f"{_num(size):.0%}" if size is not None else "—")])
-    if len(rows) > 1:
-        learning.append({"type": "table", "rows": rows})
+        table.append([_cell(row["rep"]), _cell(f"v{row['version']}"), _cell(row["reviewed"]), _cell(row["edited"]),
+                      _cell(_pct(row["edited"], row["reviewed"])), _cell(f"{_num(size):.0%}" if size is not None else "—")])
+    if len(table) > 1:
+        learning.append({"type": "table", "rows": table})
     else:
         learning.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "No drafts in this period."}]})
     return text, main, learning
+
+
+def _latest_versions(rows: list[dict], per_rep: int) -> list[dict]:
+    """The last few style versions of each rep, so the table stays short enough to show whole."""
+    kept = []
+    for rep in dict.fromkeys(r["rep"] for r in rows):
+        kept += [r for r in rows if r["rep"] == rep][-per_rep:]
+    return kept
 
 
 async def send_to_admins(days: int = 7) -> list[str]:
