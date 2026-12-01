@@ -32,6 +32,11 @@ then approved, edited or skipped in place.
 
 ![Outreach draft card in Slack with Approve, Edit and Skip](gtm_agent/docs/images/slack_draft_card.png)
 
+**Learning from edits:** after one edit, the rep's style notes become v2 ("learned"), with the
+reason. The next drafts follow them, and the rep can edit or undo the change.
+
+![Style notes v2, learned from an edit, with Edit and Undo](gtm_agent/docs/images/slack_learned_style_notes.png)
+
 ```
 @gtm-agent repA find massage therapists in Seattle
    ▼
@@ -76,6 +81,11 @@ Slack messages reach the agent, which hands each job to a graph. The graphs post
 (leads table, draft cards, summary) back into the same Slack thread.
 
 ### How it's measured
+
+`@gtm-agent scorecard` in Slack, and a Monday DM to the admin. Live numbers from the first week of
+testing:
+
+![Scorecard in Slack: one row per rep, then learning by style version](gtm_agent/docs/images/slack_scorecard.png)
 
 The scorecard follows LangChain's five pillars for agent products, plus cost, with one row per
 rep:
