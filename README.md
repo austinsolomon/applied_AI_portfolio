@@ -181,9 +181,12 @@ flowchart LR
 
 ### Other builds
 
-| Project | What it is |
+Each of these was a building block for the GTM harness: the pieces it reuses were worked out here
+first.
+
+| Project | What it is · what it contributed |
 |---|---|
-| [Vercel coding harness](past_builds/vercel_coding_harness/) | A coding-agent harness built twice (Vercel AI SDK and Claude Agent SDK): tool contracts, approval modes, a swappable sandbox, context management, explorer and executor subagents, skills, a tool registry, a web UI. The Python version became the GTM agent's starting point |
-| [Vercel filesystem agent](past_builds/vercel_filesystem_agent/) | An agent that answers questions about sales-call transcripts by running bash in a Vercel Sandbox. Deployed on Vercel |
-| [Research agent, three frameworks](past_builds/research-agent-three-frameworks/) | A course I wrote: one research agent (does a business take online orders, with cited evidence) in the Claude Agent SDK, Vercel AI SDK and OpenAI SDK |
-| [Semi-automated leadgen skills](past_builds/semi-automated-leadgen-skills/) | A course I wrote: source → enrich → qualify → outreach in plain Python plus Claude Code skills, with human review of uncertain cases |
+| [Vercel coding harness](past_builds/vercel_coding_harness/) | A coding-agent harness built twice (Vercel AI SDK and Claude Agent SDK): tool contracts, approval modes, a swappable sandbox, context management, explorer and executor subagents, skills, a tool registry, a web UI. The Python version became the GTM harness's starting point |
+| [Vercel filesystem agent](past_builds/vercel_filesystem_agent/) | An agent that answers questions about sales-call transcripts by running bash in a Vercel Sandbox. Deployed on Vercel. Groundwork for call prep and follow-up (use case 2) |
+| [Research agent, three frameworks](past_builds/research-agent-three-frameworks/) | One research agent (does a business take online orders, with cited evidence) built in the Claude Agent SDK, Vercel AI SDK and OpenAI SDK. Settled on the Claude Agent SDK for the harness, and the evidence-quoting pattern behind lead qualification |
+| [Semi-automated leadgen skills](past_builds/semi-automated-leadgen-skills/) | Source → enrich → qualify → outreach in plain Python plus Claude Code skills, with human review of uncertain cases. The first version of the workflow the GTM harness now runs in Slack, and its rule of plain code for the predictable steps |
