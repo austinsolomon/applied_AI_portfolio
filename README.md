@@ -1,15 +1,36 @@
 # Applied AI portfolio: GTM agent
 
-AI systems that run go-to-market work end to end for sales and marketing teams, built on Claude.
-The design rule throughout: **plain code does everything predictable, and the model makes only
-the judgment calls.**
+A working GTM agent, live in Slack, built on Claude.
 
-The main project is the **GTM agent**: one Claude Agent SDK "brain" that lives in Slack, works out
-what a rep wants, and hands the work to durable LangGraph workflows (one per job). It is live on
-Google Cloud Run, records every request and decision in Postgres, and learns each rep's writing
-style from their edits.
+- **What it does:** finds leads (Google Maps + Exa), drafts a personalized email for each, and lets
+  a rep approve, edit or skip each draft in Slack. Every edit teaches it the rep's style.
+- **How it's built:** a Claude Agent SDK agent hands each job to a LangGraph workflow. Plain Python
+  for the predictable steps, Claude only for judgment, on Cloud Run with Postgres.
+- **How it's measured:** a weekly scorecard of volume, usage, quality, time saved and cost per rep.
+
+## Use cases
+
+Built **in order, one at a time**: each use case ships end to end in Slack, measured on the
+scorecard, before the next one starts.
+
+| # | Use case | Example | Status |
+|---|---|---|---|
+| 1 | Lead sourcing and qualifying | "find massage therapists in Seattle" → leads table in Slack | **Live** (Apify + Exa, dedupe). Qualifying with cited evidence ran in the past leadgen pipeline; moving it in next |
+| 2 | Outreach, call prep and follow-up | "draft outreach" → one card per lead, Approve / Edit / Skip, learns the rep's style | **Outreach live**; call prep and follow-ups next |
+| 3 | PLG new opportunity / expansion from product usage | "which accounts are ready to expand?" | Planned, after 2 |
+| 4 | Closed-lost reactivation and churn response | "who should we re-engage this quarter?" | Planned, after 3 |
 
 ## What it does today
+
+**Leads in the thread:** Google Maps and Exa run side by side, duplicates are merged, and the
+[Draft outreach] button starts a batch.
+
+![Leads table posted in Slack, with the Draft outreach button](gtm_agent/docs/images/slack_leads_table.png)
+
+**One draft card per lead:** written in the rep's style around one detail from the lead's homepage,
+then approved, edited or skipped in place.
+
+![Outreach draft card in Slack with Approve, Edit and Skip](gtm_agent/docs/images/slack_draft_card.png)
 
 ```
 @gtm-agent repA find massage therapists in Seattle
